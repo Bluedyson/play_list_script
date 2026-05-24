@@ -4,8 +4,12 @@
 // @version      2026-05-24-v2.1
 // @description  视频网站播放列表管理脚本，音乐播放器范式v2.1
 // @author       You
-// @match        https://*/*
-// @grant        none
+// @match        https://www.bilibili.com/*
+// @match        https://bilibili.com/*
+// @match        https://www.youtube.com/*
+// @match        https://youtube.com/*
+// @match        https://youtu.be/*
+// @grant        GM_xmlhttpRequest
 // @run-at       document-end
 // ==/UserScript==
 
@@ -331,115 +335,115 @@
             }
         }
 
-        /* Player Control Bar */
+        /* Player Control Bar - Unified Centered Design */
         .pl-player {
-            height: 160px;
+            height: 120px;
             flex-shrink: 0;
             position: relative;
             overflow: hidden;
-            display: flex;
-            flex-direction: column;
         }
         .pl-player-bg {
             position: absolute;
-            top: 0;
-            left: 0;
-            right: 0;
-            height: 120px;
+            inset: -15px;
             background-size: cover;
             background-position: center;
-            filter: blur(20px) brightness(0.6);
+            filter: blur(12px) brightness(0.45);
             z-index: 0;
         }
-        .pl-player-content {
+        .pl-player-overlay {
             position: relative;
             z-index: 1;
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            padding: 12px 16px;
-            box-sizing: border-box;
-        }
-        .pl-player-top {
-            flex: 1;
+            width: 100%;
+            height: 100%;
             display: flex;
             flex-direction: column;
             align-items: center;
-            justify-content: flex-start;
-            text-align: center;
-            gap: 6px;
+            justify-content: center;
+            padding: 12px 16px;
+            box-sizing: border-box;
         }
 
-        /* Controls Row - Main Play Button */
+        /* Main Controls - Center Play Button with Prev/Next */
         .pl-player-main-ctrls {
             display: flex;
             align-items: center;
             justify-content: center;
-            gap: 12px;
-            margin-top: 4px;
+            gap: 32px;
+            margin-bottom: 8px;
         }
         .pl-prev-btn, .pl-next-btn {
-            width: 32px;
-            height: 32px;
+            width: 38px;
+            height: 38px;
             border: none;
-            background: rgba(255,255,255,0.15);
+            background: rgba(255,255,255,0.18);
             border-radius: 50%;
             color: white;
-            font-size: 14px;
             cursor: pointer;
             display: flex;
             align-items: center;
             justify-content: center;
             transition: all 0.2s;
+            padding: 0;
         }
         .pl-prev-btn:hover:not(:disabled),
         .pl-next-btn:hover:not(:disabled) {
-            background: rgba(255,255,255,0.25);
+            background: rgba(255,255,255,0.32);
+            transform: scale(1.08);
         }
         .pl-prev-btn:disabled,
         .pl-next-btn:disabled {
-            opacity: 0.3;
+            opacity: 0.25;
             cursor: not-allowed;
         }
+        .pl-prev-btn svg,
+        .pl-next-btn svg {
+            display: block;
+            width: 18px;
+            height: 18px;
+        }
         .pl-main-play {
-            width: 48px;
-            height: 48px;
+            width: 58px;
+            height: 58px;
             border: none;
             background: #FF6B6B;
             border-radius: 50%;
             color: white;
-            font-size: 18px;
             cursor: pointer;
             display: flex;
             align-items: center;
             justify-content: center;
             transition: all 0.2s;
+            box-shadow: 0 3px 12px rgba(255,107,107,0.45);
+            padding: 0;
         }
         .pl-main-play:hover:not(:disabled) {
             background: #FF5252;
-            transform: scale(1.05);
+            transform: scale(1.08);
+            box-shadow: 0 4px 16px rgba(255,107,107,0.55);
         }
         .pl-main-play:disabled {
             background: #666;
             opacity: 0.5;
             cursor: not-allowed;
         }
+        .pl-main-play svg {
+            display: block;
+            width: 26px;
+            height: 26px;
+        }
 
-        .pl-player-info-row {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            gap: 2px;
+        .pl-player-info {
+            text-align: center;
             max-width: 100%;
-            overflow: hidden;
         }
         .pl-player-url {
             font-size: 10px;
-            color: rgba(255,255,255,0.5);
+            color: rgba(255,255,255,0.55);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
-            max-width: 200px;
+            max-width: 180px;
+            margin: 0 auto;
         }
         .pl-player-title {
             font-size: 13px;
@@ -449,6 +453,7 @@
             overflow: hidden;
             text-overflow: ellipsis;
             max-width: 280px;
+            margin-top: 3px;
         }
         .pl-player-title-marquee {
             animation: pl-marquee 12s linear infinite;
@@ -477,73 +482,6 @@
             color: rgba(255,255,255,0.5);
             font-size: 13px;
             gap: 8px;
-        }
-
-        /* Player Bottom Controls Row */
-        .pl-player-ctrls {
-            height: 40px;
-            background: #333;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            gap: 24px;
-            padding: 0 16px;
-        }
-        .pl-pctrl-btn {
-            width: 28px;
-            height: 28px;
-            border: none;
-            background: transparent;
-            color: white;
-            font-size: 12px;
-            cursor: pointer;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            border-radius: 6px;
-            transition: all 0.2s;
-            padding: 0;
-            margin: 0;
-        }
-        .pl-pctrl-btn:hover:not(:disabled) {
-            background: rgba(255,255,255,0.15);
-        }
-        .pl-pctrl-btn:disabled {
-            color: #666;
-            cursor: not-allowed;
-        }
-
-        /* Mode Selector - icons only */
-        .pl-mode-row {
-            display: flex;
-            justify-content: center;
-            gap: 12px;
-            padding: 6px 0;
-            background: #444;
-        }
-        .pl-mode-icon {
-            width: 28px;
-            height: 26px;
-            border: none;
-            background: transparent;
-            color: #999;
-            font-size: 13px;
-            cursor: pointer;
-            border-radius: 6px;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            transition: all 0.2s;
-            padding: 0;
-            margin: 0;
-        }
-        .pl-mode-icon:hover {
-            color: #fff;
-            background: rgba(255,255,255,0.1);
-        }
-        .pl-mode-icon.active {
-            color: #FF6B6B;
-            background: rgba(255,107,107,0.15);
         }
 
         /* List Selector */
@@ -967,23 +905,15 @@
         .pl-toggle.active::after {
             transform: translateX(20px);
         }
-        .pl-slider {
-            width: 100%;
-            height: 4px;
-            background: #e0e0e0;
-            border-radius: 2px;
-            outline: none;
-            -webkit-appearance: none;
-        }
-        .pl-slider::-webkit-slider-thumb {
-            -webkit-appearance: none;
-            width: 16px;
-            height: 16px;
-            background: #FF6B6B;
-            border-radius: 50%;
-            cursor: pointer;
-        }
     `;
+
+    // ==================== SVG Icons ====================
+    const ICONS = {
+        prev: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>',
+        next: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>',
+        play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
+        pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>'
+    };
 
     // ==================== UI Initialization ====================
     function createUI() {
@@ -1015,30 +945,23 @@
                 <!-- Player Control Bar -->
                 <div class="pl-player" id="player-area">
                     <div class="pl-player-bg" id="player-bg"></div>
-                    <div class="pl-player-content">
-                        <div class="pl-player-top">
-                            <div class="pl-player-main-ctrls">
-                                <button class="pl-prev-btn" id="btn-prev-main" title="上一首">⏮</button>
-                                <button class="pl-main-play" id="btn-play-main">▶</button>
-                                <button class="pl-next-btn" id="btn-next-main" title="下一首">⏭</button>
-                            </div>
-                            <div class="pl-player-info-row">
-                                <div class="pl-player-url" id="player-url"></div>
-                                <div class="pl-player-title" id="player-title">点击列表项开始播放</div>
-                            </div>
-                            <div class="pl-player-count" id="player-count"></div>
+                    <div class="pl-player-overlay">
+                        <div class="pl-player-main-ctrls">
+                            <button class="pl-prev-btn" id="btn-prev-main" title="上一首" disabled>
+                                ${ICONS.prev}
+                            </button>
+                            <button class="pl-main-play" id="btn-play-main" disabled>
+                                ${ICONS.play}
+                            </button>
+                            <button class="pl-next-btn" id="btn-next-main" title="下一首" disabled>
+                                ${ICONS.next}
+                            </button>
                         </div>
-                    </div>
-                    <div class="pl-player-ctrls">
-                        <button class="pl-pctrl-btn" id="btn-rewind" title="快退 -10s">⏪</button>
-                        <button class="pl-pctrl-btn" id="btn-play-sub" title="播放/暂停">⏯</button>
-                        <button class="pl-pctrl-btn" id="btn-forward" title="快进 +10s">⏩</button>
-                    </div>
-                    <div class="pl-mode-row">
-                        <button class="pl-mode-icon active" data-mode="sequence" title="顺序播放">▶</button>
-                        <button class="pl-mode-icon" data-mode="loop" title="列表循环">🔁</button>
-                        <button class="pl-mode-icon" data-mode="random" title="随机播放">🔀</button>
-                        <button class="pl-mode-icon" data-mode="single" title="单曲循环">🔂</button>
+                        <div class="pl-player-info">
+                            <div class="pl-player-url" id="player-url"></div>
+                            <div class="pl-player-title" id="player-title">点击列表项开始播放</div>
+                        </div>
+                        <div class="pl-player-count" id="player-count"></div>
                     </div>
                 </div>
 
@@ -1093,8 +1016,16 @@
                             </div>
                         </div>
                         <div class="pl-setting-item">
-                            <div class="pl-setting-label">主题色</div>
-                            <div class="pl-setting-desc">当前不支持修改（开发中）</div>
+                            <div class="pl-setting-label">播放模式</div>
+                            <div class="pl-setting-desc">选择循环或随机播放模式</div>
+                            <div class="pl-setting-control">
+                                <select id="setting-play-mode" style="width: 100%; padding: 8px; border: 1px solid #ddd; border-radius: 6px; font-size: 13px; cursor: pointer;">
+                                    <option value="sequence">顺序播放</option>
+                                    <option value="loop">列表循环</option>
+                                    <option value="random">随机播放</option>
+                                    <option value="single">单曲循环</option>
+                                </select>
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -1161,7 +1092,7 @@
         let settings = storage.getSettings();
         let expandTimer = null;
         let collapseTimer = null;
-        let openedByClick = false; // 追踪是否由点击展开
+        let openedByClick = false;
 
         // Ensure we have a valid list
         if (lists.length === 0) {
@@ -1233,16 +1164,10 @@
 
             const btnPrevMain = $('#btn-prev-main');
             const btnNextMain = $('#btn-next-main');
-            const btnRewind = $('#btn-rewind');
-            const btnForward = $('#btn-forward');
-            const btnPlaySub = $('#btn-play-sub');
             const btnPlayMain = $('#btn-play-main');
 
             if (btnPrevMain) btnPrevMain.disabled = !hasVideo;
             if (btnNextMain) btnNextMain.disabled = !hasVideo;
-            if (btnRewind) btnRewind.disabled = !hasVideo;
-            if (btnForward) btnForward.disabled = !hasVideo;
-            if (btnPlaySub) btnPlaySub.disabled = !hasVideo;
             if (btnPlayMain) btnPlayMain.disabled = !hasVideo;
 
             const video = list.videos[currentIndex];
@@ -1270,17 +1195,21 @@
                     hostname = new URL(video.url).hostname;
                 } catch {}
                 ui.playerUrl.textContent = hostname;
-                ui.playerCount.textContent = `第 ${currentIndex + 1} / ${list.videos.length} 首`;
+                ui.playerCount.textContent = `${currentIndex + 1} / ${list.videos.length}`;
 
                 const isCurrent = isCurrentUrl(video.url);
-                if (btnPlayMain) btnPlayMain.textContent = isCurrent ? '⏸' : '▶';
+                if (btnPlayMain) {
+                    btnPlayMain.innerHTML = isCurrent ? ICONS.pause : ICONS.play;
+                }
             } else {
                 ui.playerBg.style.display = 'none';
                 ui.playerTitle.textContent = '列表为空';
                 ui.playerTitle.classList.remove('pl-player-title-marquee');
                 ui.playerUrl.textContent = '点击下方按钮添加视频';
                 ui.playerCount.textContent = '';
-                if (btnPlayMain) btnPlayMain.textContent = '▶';
+                if (btnPlayMain) {
+                    btnPlayMain.innerHTML = ICONS.play;
+                }
             }
         }
 
@@ -1395,6 +1324,9 @@
             currentIndex = idx;
             save();
             sessionStorage.setItem('playlist_just_jumped', Date.now().toString());
+            // 跳转时自动切换为固定模式
+            openedByClick = true;
+            savePanelState();
             const jumpUrl = buildUrlFromStart(list.videos[idx].url);
             location.href = jumpUrl;
         }
@@ -1458,16 +1390,6 @@
             } else {
                 playVideo(currentIndex);
             }
-        }
-
-        function seekBackward() {
-            const v = $('video');
-            if (v) v.currentTime = Math.max(0, v.currentTime - 10);
-        }
-
-        function seekForward() {
-            const v = $('video');
-            if (v) v.currentTime = Math.min(v.duration, v.currentTime + 10);
         }
 
         // ========== Drag & Drop ==========
@@ -1580,7 +1502,6 @@
             if (newIndicator) newIndicator.onclick = toggleAutoJump;
             ui.panel.classList.add('expanded');
 
-            // Re-cache indicator reference
             ui.autoJumpIndicator = newIndicator;
             updateAutoJumpIndicator();
         }
@@ -1597,7 +1518,6 @@
             if (newIndicator) newIndicator.onclick = toggleAutoJump;
             ui.panel.classList.remove('expanded');
 
-            // Re-cache indicator reference
             ui.autoJumpIndicator = newIndicator;
             updateAutoJumpIndicator();
         }
@@ -1620,12 +1540,11 @@
         }
 
         // ========== Event Bindings ==========
-        // Toggle button interactions
         ui.toggle.onmouseenter = () => {
             if (expanded) return;
             if (settings.autoExpand) {
                 expandTimer = setTimeout(() => {
-                    expand(false);  // hover 模式展开
+                    expand(false);
                 }, 200);
             }
         };
@@ -1634,24 +1553,19 @@
             if (e.target.id === 'autojump-indicator') return;
             if (expanded) {
                 if (openedByClick) {
-                    // 常驻模式下点击 → 收起
                     collapse();
                 } else {
-                    // hover 模式下点击 → 切换为常驻模式
                     openedByClick = true;
                     savePanelState();
                     notify.toast('已固定面板', 'success');
                 }
             } else {
-                // 收起状态下点击 → 展开并常驻
                 expand(true);
             }
         };
 
-        // Initial indicator binding
         if (ui.autoJumpIndicator) ui.autoJumpIndicator.onclick = toggleAutoJump;
 
-        // Panel hover interactions
         ui.panel.onmouseenter = () => clearTimeout(collapseTimer);
         ui.panel.onmouseleave = () => {
             if (!openedByClick) {
@@ -1659,20 +1573,16 @@
             }
         };
 
-        // Click outside to collapse
         document.addEventListener('click', (e) => {
             if (!expanded) return;
             if (e.target === ui.panel || ui.panel.contains(e.target)) return;
             if (e.target === ui.toggle || ui.toggle.contains(e.target)) return;
             if (e.target === ui.modalOverlay || ui.modalOverlay.contains(e.target)) return;
-            // Only collapse if opened by click, or always allow click outside to close
             collapse();
         });
 
-        // Quick Add button
         ui.quickAdd.onclick = quickAddHandler;
 
-        // List selection
         ui.listSelect.onchange = (e) => {
             currentListId = e.target.value;
             currentIndex = 0;
@@ -1680,26 +1590,21 @@
             renderVideos();
         };
 
-        // Mode buttons
-        $$('[data-mode]').forEach(btn => {
-            btn.onclick = () => {
-                playMode = btn.dataset.mode;
+        const playModeSelect = $('#setting-play-mode');
+        if (playModeSelect) {
+            playModeSelect.value = playMode;
+            playModeSelect.onchange = (e) => {
+                playMode = e.target.value;
                 storage.setPlayMode(playMode);
-                $$('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === playMode));
+                notify.toast(`播放模式: ${MODES[playMode].name}`, 'success');
             };
-            btn.classList.toggle('active', btn.dataset.mode === playMode);
-        });
+        }
 
-        // Control buttons
         ui.addBtn.onclick = addCurrentPage;
         $('#btn-play-main').onclick = togglePlay;
-        $('#btn-play-sub').onclick = togglePlay;
         $('#btn-prev-main').onclick = playPrev;
         $('#btn-next-main').onclick = playNext;
-        $('#btn-rewind').onclick = seekBackward;
-        $('#btn-forward').onclick = seekForward;
 
-        // Video list interactions
         ui.videoList.onclick = (e) => {
             const btn = e.target.closest('[data-action]');
             if (!btn) {
@@ -1726,7 +1631,6 @@
             }
         };
 
-        // List management buttons
         $('#btn-new-list').onclick = async () => {
             const name = await showModal('新建列表', '列表名称');
             if (!name) return;
@@ -1766,7 +1670,6 @@
             notify.toast('列表已删除', 'success');
         };
 
-        // Export / Import
         $('#btn-export').onclick = () => {
             const data = { lists, currentListId, currentIndex, playMode, settings, version: '2.1' };
             const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
@@ -1797,7 +1700,6 @@
                         save();
                         renderLists();
                         renderVideos();
-                        $$('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === playMode));
                         notify.toast('导入成功', 'success');
                     } else {
                         notify.toast('无效的备份文件', 'error');
@@ -1809,7 +1711,6 @@
             reader.readAsText(file);
         };
 
-        // Settings
         $('#btn-settings').onclick = openSettings;
         $('#btn-settings-back').onclick = closeSettings;
 
@@ -1832,7 +1733,6 @@
             const video = $('video');
             if (!video) return setTimeout(setupAutoPlay, 500);
 
-            // Remove existing listeners to avoid duplicates
             video.removeEventListener('ended', onVideoEnded);
             video.addEventListener('ended', onVideoEnded);
         }
@@ -1882,22 +1782,18 @@
 
             renderVideos();
 
-            // Auto set currentTime for Bilibili
             if (location.hostname.includes('bilibili.com')) {
                 const t = new URL(currentUrl).searchParams.get('t');
                 if (t === '0' || t === '0s') {
-                    // Bilibili视频元素加载需要时间，需要多次尝试
                     const resetTime = () => {
                         const video = $('video');
                         if (video) {
                             video.currentTime = 0;
-                            // 确保视频不会从上次位置继续
                             video.addEventListener('loadedmetadata', () => {
                                 video.currentTime = 0;
                             }, { once: true });
                         }
                     };
-                    // 多次尝试设置时间点
                     setTimeout(resetTime, 100);
                     setTimeout(resetTime, 500);
                 }
@@ -1908,6 +1804,14 @@
                 sessionStorage.removeItem('playlist_just_jumped');
                 const jumpTime = parseInt(justJumped, 10);
                 if (Date.now() - jumpTime < 8000) {
+                    openedByClick = true;
+                    expanded = true;
+                    savePanelState();
+                    setTimeout(() => {
+                        if (!ui.panel.classList.contains('expanded')) {
+                            expand(true);
+                        }
+                    }, 100);
                     setTimeout(tryAutoPlay, 1500);
                 }
             }
@@ -1919,7 +1823,6 @@
         setupAutoPlay();
         restoreProgress();
 
-        // Restore panel state - 只有点击展开的面板才保持打开
         if (expanded && openedByClick) {
             expand(true);
         } else {
@@ -1929,7 +1832,6 @@
             updateAutoJumpIndicator();
         }
 
-        // Monitor URL changes for SPA navigation
         let lastUrl = location.href;
         setInterval(() => {
             if (location.href !== lastUrl) {
@@ -1948,7 +1850,6 @@
             return;
         }
 
-        // Prevent duplicate initialization
         if (document.getElementById('playlist-panel')) {
             return;
         }
@@ -1956,14 +1857,12 @@
         initApp();
     }
 
-    // Run initialization
     if (document.readyState === 'loading') {
         document.addEventListener('DOMContentLoaded', init);
     } else {
         init();
     }
 
-    // SPA navigation detection
     let lastLocation = location.href;
     setInterval(() => {
         if (location.href !== lastLocation) {
