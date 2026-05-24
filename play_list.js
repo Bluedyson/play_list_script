@@ -337,7 +337,7 @@
 
         /* Player Control Bar - Unified Centered Design */
         .pl-player {
-            height: 120px;
+            height: 150px;
             flex-shrink: 0;
             position: relative;
             overflow: hidden;
