@@ -1650,6 +1650,9 @@
             }
         };
 
+        // 阻止面板内点击冒泡到 document，避免 innerHTML 替换导致 target 变 detached
+        ui.panel.addEventListener('click', (e) => e.stopPropagation());
+
         document.addEventListener('click', (e) => {
             if (!expanded) return;
             if (e.target === ui.panel || ui.panel.contains(e.target)) return;
