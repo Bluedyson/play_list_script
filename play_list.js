@@ -10,6 +10,8 @@
 // @match        https://youtube.com/*
 // @match        https://youtu.be/*
 // @grant        GM_xmlhttpRequest
+// @grant        GM_setValue
+// @grant        GM_getValue
 // @run-at       document-end
 // ==/UserScript==
 
@@ -19,18 +21,36 @@
     console.log('[play_lister] 脚本已加载, URL:', location.href);
 
     // Trusted Types policy for YouTube compatibility
-    const plTrustedPolicy = typeof trustedTypes !== 'undefined'
-        ? trustedTypes.createPolicy('playlister', { createHTML: (s) => s })
-        : null;
+    const plTrustedPolicy = (() => {
+        if (typeof trustedTypes === 'undefined') return null;
+        try {
+            return trustedTypes.createPolicy('playlister', { createHTML: (s) => s });
+        } catch (e) {
+            console.warn('[play_lister] createPolicy failed, retry with unique name:', e.message);
+            try {
+                return trustedTypes.createPolicy('playlister_' + Date.now(), { createHTML: (s) => s });
+            } catch (e2) {
+                console.error('[play_lister] Trusted Types unavailable:', e2.message);
+                return null;
+            }
+        }
+    })();
     const setHTML = (el, html) => {
-        if (plTrustedPolicy) { el.innerHTML = plTrustedPolicy.createHTML(html);
- }        else { el.innerHTML = html; }
+        try {
+            if (plTrustedPolicy) {
+                el.innerHTML = plTrustedPolicy.createHTML(html);
+            } else {
+                el.innerHTML = html;
+            }
+        } catch (e) {
+            console.error('[play_lister] setHTML failed:', e.message);
+        }
     };
 
     // ==================== Storage ====================
     const storage = {
-        get: (key, def) => { try { return JSON.parse(localStorage.getItem('playlist_' + key)) ?? def; } catch { return def; } },
-        set: (key, val) => localStorage.setItem('playlist_' + key, JSON.stringify(val)),
+        get: (key, def) => { try { const v = GM_getValue('playlist_' + key); return v !== undefined ? v : def; } catch { return def; } },
+        set: (key, val) => { try { GM_setValue('playlist_' + key, val); } catch {} },
         getLists: () => storage.get('lists', [{ id: 'default', name: '默认列表', videos: [] }]),
         saveLists: (lists) => storage.set('lists', lists),
         currentListId: () => storage.get('currentListId', 'default'),
