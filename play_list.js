@@ -1197,9 +1197,9 @@
                 ui.playerUrl.textContent = hostname;
                 ui.playerCount.textContent = `${currentIndex + 1} / ${list.videos.length}`;
 
-                const isCurrent = isCurrentUrl(video.url);
+                // 播放按钮图标反映页面实际播放状态
                 if (btnPlayMain) {
-                    btnPlayMain.innerHTML = isCurrent ? ICONS.pause : ICONS.play;
+                    btnPlayMain.innerHTML = isVideoPlaying() ? ICONS.pause : ICONS.play;
                 }
             } else {
                 ui.playerBg.style.display = 'none';
@@ -1213,17 +1213,25 @@
             }
         }
 
+        function isVideoMatch(pageUrl, videoUrl) {
+            const normalizedPage = normalizeUrl(pageUrl);
+            const normalizedVideo = normalizeUrl(videoUrl);
+            if (normalizedPage === normalizedVideo) return true;
+            try {
+                const p = new URL(pageUrl);
+                const v = new URL(videoUrl);
+                if (p.origin + p.pathname === v.origin + v.pathname) return true;
+            } catch {}
+            return false;
+        }
+
         function isCurrentUrl(url) {
-            return normalizeUrl(location.href) === normalizeUrl(url);
+            return isVideoMatch(location.href, url);
         }
 
         function findCurrentVideoIndex() {
             const list = getCurrentList();
-            const currentUrl = normalizeUrl(location.href);
-            return list.videos.findIndex(v => {
-                const vUrl = normalizeUrl(v.url);
-                return currentUrl === vUrl || currentUrl.includes(vUrl) || vUrl.includes(currentUrl);
-            });
+            return list.videos.findIndex(v => isVideoMatch(location.href, v.url));
         }
 
         // ========== Render Functions ==========
@@ -1321,13 +1329,25 @@
         function playVideo(idx) {
             const list = getCurrentList();
             if (idx < 0 || idx >= list.videos.length) return;
+
+            const video = list.videos[idx];
+
+            // 如果已经是当前页面，直接控制播放/暂停
+            if (isCurrentUrl(video.url)) {
+                currentIndex = idx;
+                save();
+                togglePlay();
+                renderVideos();
+                return;
+            }
+
             currentIndex = idx;
             save();
             sessionStorage.setItem('playlist_just_jumped', Date.now().toString());
             // 跳转时自动切换为固定模式
             openedByClick = true;
             savePanelState();
-            const jumpUrl = buildUrlFromStart(list.videos[idx].url);
+            const jumpUrl = buildUrlFromStart(video.url);
             location.href = jumpUrl;
         }
 
@@ -1358,37 +1378,100 @@
             playVideo(idx);
         }
 
-        function togglePlay() {
-            const list = getCurrentList();
-            if (list.videos.length === 0) return;
-            const video = list.videos[currentIndex];
-            if (!video) return;
+        function getVideoPlayer() {
+            const host = location.hostname;
 
-            if (isCurrentUrl(video.url)) {
-                const v = $('video');
-                if (v) {
-                    if (v.paused) v.play();
-                    else v.pause();
-                    updatePlayerDisplay();
-                    return;
+            if (host.includes('bilibili.com')) {
+                const selectors = [
+                    '.bpx-player-video-wrap video',
+                    '.bilibili-player-video video',
+                    '#bilibili-player video',
+                    'video'
+                ];
+                for (const sel of selectors) {
+                    const el = document.querySelector(sel);
+                    if (el) return { type: 'html5', player: el };
                 }
-                if (location.hostname.includes('youtube.com')) {
-                    const ytPlayer = document.querySelector('#movie_player');
-                    if (ytPlayer && ytPlayer.getPlayerState) {
-                        if (ytPlayer.getPlayerState() === 1) ytPlayer.pauseVideo();
-                        else ytPlayer.playVideo();
-                        return;
+            }
+
+            if (host.includes('youtube.com')) {
+                const ytPlayer = document.querySelector('#movie_player');
+                if (ytPlayer) {
+                    return { type: 'youtube', player: ytPlayer };
+                }
+                const ytVideo = document.querySelector('#movie_player video');
+                if (ytVideo) return { type: 'html5', player: ytVideo };
+            }
+
+            const videos = document.querySelectorAll('video');
+            for (const v of videos) {
+                if (v.duration > 0 || v.readyState > 0) {
+                    return { type: 'html5', player: v };
+                }
+            }
+            return null;
+        }
+
+        function isVideoPlaying() {
+            const player = getVideoPlayer();
+            if (!player) return false;
+
+            if (player.type === 'html5') {
+                const v = player.player;
+                return !v.paused && !v.ended;
+            }
+
+            if (player.type === 'youtube') {
+                try {
+                    const p = player.player;
+                    if (p && typeof p.getPlayerState === 'function') {
+                        return p.getPlayerState() === 1;
                     }
-                }
-                if (location.hostname.includes('bilibili.com')) {
+                } catch (e) {}
+
+                try {
+                    const video = document.querySelector('#movie_player video');
+                    if (video) return !video.paused && !video.ended;
+                } catch {}
+            }
+
+            return false;
+        }
+
+        function togglePlay() {
+            // 纯透传：直接控制当前页面的视频播放/暂停，永远不导航
+            const playing = isVideoPlaying();
+            const btnPlayMain = $('#btn-play-main');
+
+            if (!playing) {
+                const player = getVideoPlayer();
+                if (player?.type === 'html5') {
+                    player.player.play();
+                } else if (player?.type === 'youtube') {
+                    try {
+                        player.player.playVideo();
+                    } catch {}
+                } else if (location.hostname.includes('bilibili.com')) {
                     const playBtn = document.querySelector('.bpx-player-ctrl-play, .squirtle-video-playback, .bilibili-player-video-btn-start');
-                    if (playBtn) {
-                        playBtn.click();
-                        return;
-                    }
+                    if (playBtn) playBtn.click();
                 }
             } else {
-                playVideo(currentIndex);
+                const player = getVideoPlayer();
+                if (player?.type === 'html5') {
+                    player.player.pause();
+                } else if (player?.type === 'youtube') {
+                    try {
+                        player.player.pauseVideo();
+                    } catch {}
+                } else if (location.hostname.includes('bilibili.com')) {
+                    const pauseBtn = document.querySelector('.bpx-player-ctrl-play, .squirtle-video-playback, .bilibili-player-video-btn-start');
+                    if (pauseBtn) pauseBtn.click();
+                }
+            }
+
+            // 乐观更新按钮图标
+            if (btnPlayMain) {
+                btnPlayMain.innerHTML = playing ? ICONS.play : ICONS.pause;
             }
         }
 
@@ -1552,13 +1635,7 @@
         ui.toggle.onclick = (e) => {
             if (e.target.id === 'autojump-indicator') return;
             if (expanded) {
-                if (openedByClick) {
-                    collapse();
-                } else {
-                    openedByClick = true;
-                    savePanelState();
-                    notify.toast('已固定面板', 'success');
-                }
+                collapse();
             } else {
                 expand(true);
             }
@@ -1730,8 +1807,11 @@
         function setupAutoPlay() {
             if (!autoJump) return;
 
-            const video = $('video');
-            if (!video) return setTimeout(setupAutoPlay, 500);
+            const player = getVideoPlayer();
+            if (!player) return setTimeout(setupAutoPlay, 500);
+
+            const video = player.type === 'html5' ? player.player : null;
+            if (!video) return;
 
             video.removeEventListener('ended', onVideoEnded);
             video.addEventListener('ended', onVideoEnded);
@@ -1740,10 +1820,10 @@
         function onVideoEnded() {
             if (!autoJump) return;
             if (playMode === 'single') {
-                const video = $('video');
-                if (video) {
-                    video.currentTime = 0;
-                    video.play();
+                const player = getVideoPlayer();
+                if (player && player.type === 'html5') {
+                    player.player.currentTime = 0;
+                    player.player.play();
                 }
             } else {
                 const list = getCurrentList();
@@ -1754,6 +1834,17 @@
         }
 
         function tryAutoPlay() {
+            const player = getVideoPlayer();
+            if (player && player.type === 'html5') {
+                const playPromise = player.player.play();
+                if (playPromise) playPromise.catch(() => {});
+                return;
+            }
+            if (player && player.type === 'youtube') {
+                player.player.playVideo();
+                return;
+            }
+            // fallback
             const video = $('video');
             if (video) {
                 const playPromise = video.play();
@@ -1768,12 +1859,7 @@
 
         function restoreProgress() {
             const list = getCurrentList();
-            const currentUrl = location.href;
-            const currentNormalized = normalizeUrl(currentUrl);
-            const videoIdx = list.videos.findIndex(v => {
-                const vUrl = normalizeUrl(v.url);
-                return currentNormalized === vUrl || currentNormalized.includes(vUrl) || vUrl.includes(currentNormalized);
-            });
+            const videoIdx = list.videos.findIndex(v => isVideoMatch(location.href, v.url));
 
             if (videoIdx >= 0) {
                 currentIndex = videoIdx;
@@ -1783,15 +1869,12 @@
             renderVideos();
 
             if (location.hostname.includes('bilibili.com')) {
-                const t = new URL(currentUrl).searchParams.get('t');
+                const t = new URL(location.href).searchParams.get('t');
                 if (t === '0' || t === '0s') {
                     const resetTime = () => {
-                        const video = $('video');
-                        if (video) {
-                            video.currentTime = 0;
-                            video.addEventListener('loadedmetadata', () => {
-                                video.currentTime = 0;
-                            }, { once: true });
+                        const player = getVideoPlayer();
+                        if (player && player.type === 'html5') {
+                            player.player.currentTime = 0;
                         }
                     };
                     setTimeout(resetTime, 100);
@@ -1805,13 +1888,9 @@
                 const jumpTime = parseInt(justJumped, 10);
                 if (Date.now() - jumpTime < 8000) {
                     openedByClick = true;
-                    expanded = true;
+                    expanded = false;  // 强制重置，确保expand能执行
+                    expand(true);
                     savePanelState();
-                    setTimeout(() => {
-                        if (!ui.panel.classList.contains('expanded')) {
-                            expand(true);
-                        }
-                    }, 100);
                     setTimeout(tryAutoPlay, 1500);
                 }
             }
@@ -1823,13 +1902,11 @@
         setupAutoPlay();
         restoreProgress();
 
-        if (expanded && openedByClick) {
-            expand(true);
-        } else {
+        // 非跳转场景：面板从收起状态开始，以 DOM 实际状态为准
+        if (!ui.panel.classList.contains('expanded')) {
             expanded = false;
             openedByClick = false;
             savePanelState();
-            updateAutoJumpIndicator();
         }
 
         let lastUrl = location.href;
@@ -1839,6 +1916,18 @@
                 restoreProgress();
                 setupAutoPlay();
                 updateAutoJumpIndicator();
+                updatePlayerDisplay();
+            }
+        }, 500);
+
+        // 定期更新播放状态以确保按钮显示正确
+        setInterval(() => {
+            const btnPlayMain = $('#btn-play-main');
+            if (!btnPlayMain) return;
+            const actuallyPlaying = isVideoPlaying();
+            const expectedIcon = actuallyPlaying ? ICONS.pause : ICONS.play;
+            if (btnPlayMain.innerHTML !== expectedIcon) {
+                btnPlayMain.innerHTML = expectedIcon;
             }
         }, 500);
     }
