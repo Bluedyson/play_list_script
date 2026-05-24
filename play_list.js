@@ -16,6 +16,17 @@
 (function() {
     'use strict';
 
+    console.log('[play_lister] 脚本已加载, URL:', location.href);
+
+    // Trusted Types policy for YouTube compatibility
+    const plTrustedPolicy = typeof trustedTypes !== 'undefined'
+        ? trustedTypes.createPolicy('playlister', { createHTML: (s) => s })
+        : null;
+    const setHTML = (el, html) => {
+        if (plTrustedPolicy) { el.innerHTML = plTrustedPolicy.createHTML(html);
+ }        else { el.innerHTML = html; }
+    };
+
     // ==================== Storage ====================
     const storage = {
         get: (key, def) => { try { return JSON.parse(localStorage.getItem('playlist_' + key)) ?? def; } catch { return def; } },
@@ -66,7 +77,19 @@
     function normalizeUrl(url) {
         try {
             const u = new URL(url);
-            ['t', 'start', 'time_continue', 'start_progress'].forEach(p => u.searchParams.delete(p));
+            // YouTube: extract video ID and build canonical form
+            if (u.hostname.includes('youtube.com') || u.hostname === 'youtu.be') {
+                let videoId = null;
+                if (u.hostname === 'youtu.be') {
+                    videoId = u.pathname.slice(1).split('/')[0];
+                } else if (u.pathname === '/watch') {
+                    videoId = u.searchParams.get('v');
+                }
+                if (videoId && /^[\w-]{11}$/.test(videoId)) {
+                    return 'https://www.youtube.com/watch?v=' + videoId;
+                }
+            }
+            // Other sites: strip all params — video ID is in the pathname
             return u.origin + u.pathname;
         } catch {
             return url;
@@ -121,7 +144,7 @@
                 warning: '#FFC107'
             };
 
-            toast.innerHTML = `
+            setHTML(toast, `
                 <div style="
                     position: fixed;
                     right: 20px;
@@ -139,12 +162,12 @@
                     animation: pl-toast-in 0.3s ease;
                     cursor: pointer;
                 ">${type === 'success' ? '✓' : type === 'error' ? '✗' : '⚠'} ${message}</div>
-            `;
+            `);
 
             const hide = () => {
                 if (toast.firstElementChild) {
                     toast.firstElementChild.style.animation = 'pl-toast-out 0.3s ease';
-                    setTimeout(() => toast.innerHTML = '', 300);
+                    setTimeout(() => setHTML(toast, ''), 300);
                 }
             };
 
@@ -161,7 +184,7 @@
                     document.body.appendChild(modal);
                 }
 
-                modal.innerHTML = `
+                setHTML(modal, `
                     <div style="
                         position: fixed;
                         top: 0;
@@ -190,19 +213,19 @@
                             </div>
                         </div>
                     </div>
-                `;
+                `);
 
                 $('#pl-confirm-ok', modal).onclick = () => {
-                    modal.innerHTML = '';
+                    setHTML(modal, '');
                     resolve(true);
                 };
                 $('#pl-confirm-cancel', modal).onclick = () => {
-                    modal.innerHTML = '';
+                    setHTML(modal, '');
                     resolve(false);
                 };
                 modal.onclick = (e) => {
                     if (e.target === modal.firstElementChild) {
-                        modal.innerHTML = '';
+                        setHTML(modal, '');
                         resolve(false);
                     }
                 };
@@ -462,9 +485,9 @@
             animation: pl-marquee 12s linear infinite;
         }
         @keyframes pl-marquee {
-            0%, 20% { transform: translateX(0); }
-            80%, 100% { transform: translateX(-50%); }
-        }
+            0%, 20% { transform: translateX(0);
+ }            80%, 100% { transform: translateX(-50%);
+ }        }
 
         .pl-player-count {
             position: absolute;
@@ -928,7 +951,7 @@
             quickAdd = document.createElement('div');
             quickAdd.id = 'playlist-quick-add';
             quickAdd.title = '快捷添加当前视频';
-            quickAdd.innerHTML = ICONS.add;
+            setHTML(quickAdd, ICONS.add);
             document.body.appendChild(quickAdd);
         }
 
@@ -937,7 +960,7 @@
         if (!toggle) {
             toggle = document.createElement('div');
             toggle.id = 'playlist-toggle';
-            toggle.innerHTML = '<span id="autojump-indicator"></span><span class="pl-icon">▶</span>';
+            setHTML(toggle, '<span id="autojump-indicator"></span><span class="pl-icon">▶</span>');
             document.body.appendChild(toggle);
         }
 
@@ -946,7 +969,7 @@
         if (!panel) {
             panel = document.createElement('div');
             panel.id = 'playlist-panel';
-            panel.innerHTML = `
+            setHTML(panel, `
                 <!-- Player Control Bar -->
                 <div class="pl-player" id="player-area">
                     <div class="pl-player-bg" id="player-bg"></div>
@@ -1034,7 +1057,7 @@
                         </div>
                     </div>
                 </div>
-            `;
+            `);
             document.body.appendChild(panel);
         }
 
@@ -1044,7 +1067,7 @@
             modalOverlay = document.createElement('div');
             modalOverlay.id = 'pl-modal-overlay';
             modalOverlay.className = 'pl-modal-overlay';
-            modalOverlay.innerHTML = `
+            setHTML(modalOverlay, `
                 <div class="pl-modal">
                     <div class="pl-modal-title" id="modal-title">输入</div>
                     <input type="text" class="pl-modal-input" id="modal-input" placeholder="">
@@ -1053,7 +1076,7 @@
                         <button class="pl-modal-btn confirm" id="modal-ok">确定</button>
                     </div>
                 </div>
-            `;
+            `);
             document.body.appendChild(modalOverlay);
         }
 
@@ -1086,7 +1109,9 @@
 
     // ==================== App Logic ====================
     function initApp() {
+        console.log('[play_lister] initApp() 开始创建 UI');
         const ui = createUI();
+        console.log('[play_lister] UI 创建完成');
 
         let lists = storage.getLists();
         let currentListId = storage.currentListId();
@@ -1188,7 +1213,7 @@
                 const titleText = video.title || '未命名';
                 if (titleText.length > 18) {
                     const fullText = titleText + '&nbsp;&nbsp;&nbsp;&nbsp;' + titleText + '&nbsp;&nbsp;&nbsp;&nbsp;';
-                    ui.playerTitle.innerHTML = fullText;
+                    setHTML(ui.playerTitle, fullText);
                     ui.playerTitle.classList.add('pl-player-title-marquee');
                 } else {
                     ui.playerTitle.textContent = titleText;
@@ -1204,7 +1229,7 @@
 
                 // 播放按钮图标反映页面实际播放状态
                 if (btnPlayMain) {
-                    btnPlayMain.innerHTML = isVideoPlaying() ? ICONS.pause : ICONS.play;
+                    setHTML(btnPlayMain, isVideoPlaying() ? ICONS.pause : ICONS.play);
                 }
             } else {
                 ui.playerBg.style.display = 'none';
@@ -1213,7 +1238,7 @@
                 ui.playerUrl.textContent = '点击下方按钮添加视频';
                 ui.playerCount.textContent = '';
                 if (btnPlayMain) {
-                    btnPlayMain.innerHTML = ICONS.play;
+                    setHTML(btnPlayMain, ICONS.play);
                 }
             }
         }
@@ -1222,9 +1247,14 @@
             const normalizedPage = normalizeUrl(pageUrl);
             const normalizedVideo = normalizeUrl(videoUrl);
             if (normalizedPage === normalizedVideo) return true;
+            // Fallback: compare origin+pathname for non-YouTube sites where video ID is in pathname
             try {
                 const p = new URL(pageUrl);
                 const v = new URL(videoUrl);
+                if ((p.hostname.includes('youtube.com') || p.hostname === 'youtu.be') &&
+                    (v.hostname.includes('youtube.com') || v.hostname === 'youtu.be')) {
+                    return false;
+                }
                 if (p.origin + p.pathname === v.origin + v.pathname) return true;
             } catch {}
             return false;
@@ -1241,22 +1271,23 @@
 
         // ========== Render Functions ==========
         function renderLists() {
-            ui.listSelect.innerHTML = lists.map(l =>
+            setHTML(ui.listSelect, lists.map(l =>
                 `<option value="${l.id}" ${l.id === currentListId ? 'selected' : ''}>${l.name}</option>`
-            ).join('');
+            ).join(''));
         }
 
         function renderVideos() {
             const list = getCurrentList();
             const matchedIdx = findCurrentVideoIndex();
+            console.log('[play_lister] renderVideos: 列表="' + list.name + '" 视频数=' + list.videos.length + ' 当前匹配索引=' + matchedIdx);
 
             if (list.videos.length === 0) {
-                ui.videoList.innerHTML = '<div class="pl-empty">列表为空<br>点击上方「添加到列表」按钮</div>';
+                setHTML(ui.videoList, '<div class="pl-empty">列表为空<br>点击上方「添加到列表」按钮</div>');
                 updatePlayerDisplay();
                 return;
             }
 
-            ui.videoList.innerHTML = list.videos.map((v, i) => {
+            setHTML(ui.videoList, list.videos.map((v, i) => {
                 const isActive = i === matchedIdx;
                 let hostname = '';
                 try {
@@ -1278,7 +1309,7 @@
                         </div>
                     </div>
                 `;
-            }).join('');
+            }).join(''));
 
             initDragEvents();
             updatePlayerDisplay();
@@ -1311,10 +1342,10 @@
         function quickAddHandler() {
             const success = addCurrentPage();
             if (success) {
-                ui.quickAdd.innerHTML = ICONS.check;
+                setHTML(ui.quickAdd, ICONS.check);
                 ui.quickAdd.classList.add('success');
                 setTimeout(() => {
-                    ui.quickAdd.innerHTML = ICONS.add;
+                    setHTML(ui.quickAdd, ICONS.add);
                     ui.quickAdd.classList.remove('success');
                 }, 1500);
             }
@@ -1476,7 +1507,7 @@
 
             // 乐观更新按钮图标
             if (btnPlayMain) {
-                btnPlayMain.innerHTML = playing ? ICONS.play : ICONS.pause;
+                setHTML(btnPlayMain, playing ? ICONS.play : ICONS.pause);
             }
         }
 
@@ -1585,7 +1616,7 @@
             openedByClick = byClick;
             savePanelState();
 
-            ui.toggle.innerHTML = '<span id="autojump-indicator"></span><span class="pl-icon">◀</span>';
+            setHTML(ui.toggle, '<span id="autojump-indicator"></span><span class="pl-icon">◀</span>');
             const newIndicator = $('#autojump-indicator');
             if (newIndicator) newIndicator.onclick = toggleAutoJump;
             ui.panel.classList.add('expanded');
@@ -1601,7 +1632,7 @@
             openedByClick = false;
             savePanelState();
 
-            ui.toggle.innerHTML = '<span id="autojump-indicator"></span><span class="pl-icon">▶</span>';
+            setHTML(ui.toggle, '<span id="autojump-indicator"></span><span class="pl-icon">▶</span>');
             const newIndicator = $('#autojump-indicator');
             if (newIndicator) newIndicator.onclick = toggleAutoJump;
             ui.panel.classList.remove('expanded');
@@ -1710,6 +1741,8 @@
             e.stopPropagation();
             if (action === 'del') deleteVideo(idx);
             if (action === 'edit') {
+                openedByClick = true;
+                savePanelState();
                 const v = getCurrentList().videos[idx];
                 showModal('编辑视频', '视频标题', v.title).then(title => {
                     if (title === null) return;
@@ -1722,6 +1755,8 @@
         };
 
         $('#btn-new-list').onclick = async () => {
+            openedByClick = true;
+            savePanelState();
             const name = await showModal('新建列表', '列表名称');
             if (!name) return;
             const id = Date.now().toString();
@@ -1731,20 +1766,18 @@
             save();
             renderLists();
             renderVideos();
-            openedByClick = true;
-            savePanelState();
             notify.toast('列表创建成功', 'success');
         };
 
         $('#btn-rename').onclick = async () => {
+            openedByClick = true;
+            savePanelState();
             const list = getCurrentList();
             const name = await showModal('重命名列表', '新名称', list.name);
             if (!name) return;
             list.name = name.slice(0, 20);
             save();
             renderLists();
-            openedByClick = true;
-            savePanelState();
             notify.toast('重命名成功', 'success');
         };
 
@@ -1753,6 +1786,8 @@
                 notify.toast('至少保留一个列表', 'warning');
                 return;
             }
+            openedByClick = true;
+            savePanelState();
             const confirmed = await notify.confirm('确定删除当前列表吗？此操作不可撤销。', '删除列表');
             if (!confirmed) return;
             lists = lists.filter(l => l.id !== currentListId);
@@ -1761,8 +1796,6 @@
             save();
             renderLists();
             renderVideos();
-            openedByClick = true;
-            savePanelState();
             notify.toast('列表已删除', 'success');
         };
 
@@ -1879,6 +1912,7 @@
         function restoreProgress() {
             const list = getCurrentList();
             const videoIdx = list.videos.findIndex(v => isVideoMatch(location.href, v.url));
+            console.log('[play_lister] restoreProgress: 当前URL匹配索引=' + videoIdx + ' 列表="' + list.name + '"');
 
             if (videoIdx >= 0) {
                 currentIndex = videoIdx;
@@ -1946,34 +1980,46 @@
             const actuallyPlaying = isVideoPlaying();
             const expectedIcon = actuallyPlaying ? ICONS.pause : ICONS.play;
             if (btnPlayMain.innerHTML !== expectedIcon) {
-                btnPlayMain.innerHTML = expectedIcon;
+                setHTML(btnPlayMain, expectedIcon);
             }
         }, 500);
     }
 
     // ========== Initialization Entry Point ==========
     function init() {
+        console.log('[play_lister] init() 开始, URL:', location.href);
+
         if (!document.body) {
+            console.log('[play_lister] body 不存在，100ms 后重试');
             setTimeout(init, 100);
             return;
         }
 
         if (document.getElementById('playlist-panel')) {
+            console.log('[play_lister] 面板已存在，跳过初始化');
             return;
         }
 
-        initApp();
+        try {
+            initApp();
+            console.log('[play_lister] initApp() 完成');
+        } catch (e) {
+            console.error('[play_lister] initApp() 异常:', e);
+        }
     }
 
     if (document.readyState === 'loading') {
+        console.log('[play_lister] 等待 DOMContentLoaded');
         document.addEventListener('DOMContentLoaded', init);
     } else {
+        console.log('[play_lister] DOM 已就绪，直接 init');
         init();
     }
 
     let lastLocation = location.href;
     setInterval(() => {
         if (location.href !== lastLocation) {
+            console.log('[play_lister] URL 变化: ' + lastLocation + ' -> ' + location.href);
             lastLocation = location.href;
             setTimeout(() => {
                 if (!document.getElementById('playlist-panel')) {
