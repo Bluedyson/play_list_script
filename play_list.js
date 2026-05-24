@@ -1,11 +1,12 @@
 // ==UserScript==
 // @name         play_lister
 // @namespace    http://tampermonkey.net/
-// @version      2026-05-23
-// @description  视频网站播放列表管理脚本，音乐播放器范式
+// @version      2026-05-24-v2.1
+// @description  视频网站播放列表管理脚本，音乐播放器范式v2.1
 // @author       You
 // @match        https://*/*
 // @grant        none
+// @run-at       document-end
 // ==/UserScript==
 
 (function() {
@@ -23,13 +24,19 @@
         setCurrentIndex: (idx) => storage.set('currentIndex', idx),
         playMode: () => storage.get('playMode', 'sequence'),
         setPlayMode: (mode) => storage.set('playMode', mode),
+        panelOpen: () => storage.get('panelOpen', false),
+        setPanelOpen: (open) => storage.set('panelOpen', open),
+        autoJump: () => storage.get('autoJump', false),
+        setAutoJump: (enabled) => storage.set('autoJump', enabled),
+        getSettings: () => storage.get('settings', { autoExpand: true, autoCollapseDelay: 500, themeColor: '#FF6B6B' }),
+        saveSettings: (settings) => storage.set('settings', settings),
     };
 
     const MODES = {
-        sequence: { icon: '▶', name: '顺序播放' },
-        loop: { icon: '🔁', name: '列表循环' },
-        random: { icon: '🔀', name: '随机播放' },
-        single: { icon: '🔂', name: '单曲循环' }
+        sequence: { icon: '▶', name: '顺序' },
+        loop: { icon: '🔁', name: '循环' },
+        random: { icon: '🔀', name: '随机' },
+        single: { icon: '🔂', name: '单曲' }
     };
 
     // ==================== Utils ====================
@@ -41,13 +48,10 @@
         const title = document.title.replace(/\s*-\s*(Bilibili|YouTube|bilibili).*$/i, '').trim() || '未命名';
         let thumb = '';
 
-        // YouTube 缩略图
         if (url.includes('youtube.com/watch') || url.includes('youtu.be/')) {
             const id = url.match(/(?:v=|youtu\.be\/)([\w-]{11})/)?.[1];
             if (id) thumb = `https://img.youtube.com/vi/${id}/mqdefault.jpg`;
-        }
-        // Bilibili 缩略图
-        else if (url.includes('bilibili.com/video/')) {
+        } else if (url.includes('bilibili.com/video/')) {
             const meta = $('meta[property="og:image"]');
             thumb = meta?.content || '';
         }
@@ -55,108 +59,987 @@
         return { url, title, thumb };
     }
 
-    // ==================== UI ====================
-    const styles = `
-        #playlist-bar { position: fixed; right: 0; top: 50%; transform: translateY(-50%); z-index: 99999; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-        #playlist-toggle { width: 40px; height: 80px; background: #fff; border-radius: 8px 0 0 8px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); display: flex; align-items: center; justify-content: center; cursor: pointer; font-size: 20px; color: #222; }
-        #playlist-toggle:hover { background: #f7f7f7; }
-        #playlist-panel { position: absolute; right: 40px; top: 50%; transform: translateY(-50%); width: 360px; background: #fff; border-radius: 12px; box-shadow: 0 4px 20px rgba(0,0,0,0.15); display: none; flex-direction: column; max-height: min(600px, calc(100vh - 40px)); overflow: hidden; }
-        #playlist-panel.expanded { display: flex; }
+    function normalizeUrl(url) {
+        try {
+            const u = new URL(url);
+            ['t', 'start', 'time_continue', 'start_progress'].forEach(p => u.searchParams.delete(p));
+            return u.origin + u.pathname;
+        } catch {
+            return url;
+        }
+    }
 
-        /* Player Control Bar */
-        .pl-player { padding: 16px; background: #fff; border-bottom: 1px solid #e5e5e5; }
-        .pl-now-playing { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
-        .pl-now-thumb { width: 40px; height: 40px; border-radius: 4px; object-fit: cover; background: #f0f0f0; }
-        .pl-now-info { flex: 1; min-width: 0; }
-        .pl-now-title { font-size: 14px; font-weight: 500; color: #222; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .pl-now-source { font-size: 12px; color: #717171; }
-        .pl-controls-main { display: flex; align-items: center; justify-content: center; gap: 16px; }
-        .pl-control-btn { width: 36px; height: 36px; border: none; border-radius: 50%; background: #f5f5f5; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 14px; transition: all 0.2s; }
-        .pl-control-btn:hover { background: #e8e8e8; }
-        .pl-control-btn.play { background: #ff6b6b; color: #fff; width: 44px; height: 44px; font-size: 18px; }
-        .pl-control-btn.play:hover { background: #ff5252; }
-        .pl-progress { text-align: center; font-size: 12px; color: #717171; margin-top: 8px; }
+    function buildBilibiliUrl(url) {
+        try {
+            const u = new URL(url);
+            u.searchParams.set('t', '0');
+            return u.toString();
+        } catch {
+            return url;
+        }
+    }
 
-        /* List Selector */
-        .pl-list-bar { padding: 12px 16px; border-bottom: 1px solid #e5e5e5; display: flex; gap: 8px; align-items: center; background: #f7f7f7; }
-        .pl-list-select { flex: 1; padding: 8px 10px; border: 1px solid #ddd; border-radius: 6px; font-size: 13px; background: #fff; }
-        .pl-icon-btn { width: 32px; height: 32px; border: none; border-radius: 6px; background: #fff; border: 1px solid #ddd; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 12px; }
-        .pl-icon-btn:hover { background: #f0f0f0; }
+    function buildYouTubeUrl(url) {
+        try {
+            const u = new URL(url);
+            u.searchParams.delete('t');
+            u.searchParams.delete('start');
+            u.searchParams.delete('time_continue');
+            return u.toString();
+        } catch {
+            return url;
+        }
+    }
 
-        /* Add Button */
-        .pl-add-section { padding: 12px 16px; border-bottom: 1px solid #e5e5e5; }
-        .pl-add-btn { width: 100%; padding: 10px; border: 2px dashed #ff6b6b; border-radius: 8px; background: #fff5f5; color: #ff6b6b; font-size: 14px; font-weight: 500; cursor: pointer; transition: all 0.2s; display: flex; align-items: center; justify-content: center; gap: 6px; }
-        .pl-add-btn:hover { background: #ff6b6b; color: #fff; border-style: solid; }
-        .pl-add-btn.success { background: #4caf50; border-color: #4caf50; color: #fff; }
+    function buildUrlFromStart(url) {
+        if (url.includes('bilibili.com/video/')) {
+            return buildBilibiliUrl(url);
+        }
+        if (url.includes('youtube.com/watch') || url.includes('youtu.be/')) {
+            return buildYouTubeUrl(url);
+        }
+        return url;
+    }
 
-        /* Video List */
-        .pl-content { flex: 1; overflow-y: auto; padding: 8px; }
-        .pl-video-item { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 8px; cursor: pointer; position: relative; height: 56px; box-sizing: border-box; margin-bottom: 4px; }
-        .pl-video-item:hover { background: #f7f7f7; box-shadow: 0 2px 4px rgba(0,0,0,0.05); }
-        .pl-video-item.dragging { opacity: 0.5; }
-        .pl-video-item.drag-over { border: 2px dashed #ff6b6b; }
-        .pl-video-item.active { background: #fff0f0; border-left: 3px solid #ff6b6b; }
-        .pl-playing-icon { width: 20px; text-align: center; color: #ff6b6b; font-size: 12px; display: none; }
-        .pl-video-item.active .pl-playing-icon { display: block; }
-        .pl-drag-handle { cursor: grab; padding: 4px; color: #999; font-size: 10px; line-height: 1; }
-        .pl-video-item.active .pl-drag-handle { display: none; }
-        .pl-video-index { width: 20px; text-align: center; font-size: 12px; color: #999; }
-        .pl-video-item.active .pl-video-index { display: none; }
-        .pl-video-thumb { width: 60px; height: 45px; border-radius: 4px; object-fit: cover; background: #eee; }
-        .pl-video-info { flex: 1; min-width: 0; }
-        .pl-video-title { font-size: 13px; color: #222; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-        .pl-video-item.active .pl-video-title { font-weight: 500; }
-        .pl-video-url { font-size: 11px; color: #717171; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 120px; }
-        .pl-actions { display: flex; gap: 4px; opacity: 0; transition: opacity 0.2s; }
-        .pl-video-item:hover .pl-actions { opacity: 1; }
-        .pl-action-btn { padding: 4px 8px; font-size: 11px; border: none; border-radius: 4px; background: #f0f0f0; cursor: pointer; color: #666; }
-        .pl-action-btn:hover { background: #e0e0e0; }
-        .pl-empty { text-align: center; padding: 40px 20px; color: #999; font-size: 13px; }
+    // ==================== Notification System ====================
+    const notify = {
+        toast: (message, type = 'success') => {
+            let toast = $('#pl-toast');
+            if (!toast) {
+                toast = document.createElement('div');
+                toast.id = 'pl-toast';
+                document.body.appendChild(toast);
+            }
 
-        /* Footer */
-        .pl-footer { padding: 12px 16px; border-top: 1px solid #e5e5e5; display: flex; gap: 8px; background: #f7f7f7; }
-        .pl-footer-btn { flex: 1; padding: 8px; border: none; border-radius: 6px; background: #fff; border: 1px solid #ddd; cursor: pointer; font-size: 12px; color: #666; }
-        .pl-footer-btn:hover { background: #f0f0f0; }
+            const colors = {
+                success: '#4CAF50',
+                error: '#FF6B6B',
+                warning: '#FFC107'
+            };
 
-        /* Mode Selector */
-        .pl-mode-bar { padding: 8px 16px; border-top: 1px solid #e5e5e5; display: flex; justify-content: center; gap: 8px; }
-        .pl-mode-btn { padding: 6px 14px; border: none; border-radius: 6px; background: transparent; cursor: pointer; font-size: 13px; color: #717171; display: flex; align-items: center; gap: 4px; }
-        .pl-mode-btn:hover { background: #f0f0f0; }
-        .pl-mode-btn.active { background: #ff6b6b; color: #fff; }
+            toast.innerHTML = `
+                <div style="
+                    position: fixed;
+                    right: 20px;
+                    bottom: 20px;
+                    background: ${colors[type] || colors.success};
+                    color: white;
+                    padding: 12px 20px;
+                    border-radius: 8px;
+                    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+                    z-index: 2147483647;
+                    font-size: 14px;
+                    display: flex;
+                    align-items: center;
+                    gap: 8px;
+                    animation: pl-toast-in 0.3s ease;
+                    cursor: pointer;
+                ">${type === 'success' ? '✓' : type === 'error' ? '✗' : '⚠'} ${message}</div>
+            `;
 
-        /* Modal */
-        .pl-modal { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(0,0,0,0.5); display: none; align-items: center; justify-content: center; z-index: 100000; }
-        .pl-modal.show { display: flex; }
-        .pl-modal-content { background: #fff; padding: 20px; border-radius: 12px; width: 320px; max-width: 90vw; }
-        .pl-modal-title { font-size: 16px; font-weight: 600; margin-bottom: 16px; color: #222; }
-        .pl-modal-input { width: 100%; padding: 10px; border: 1px solid #ddd; border-radius: 6px; margin-bottom: 12px; font-size: 14px; box-sizing: border-box; }
-        .pl-modal-btns { display: flex; justify-content: flex-end; gap: 8px; }
-        .pl-modal-btn { padding: 8px 16px; border: none; border-radius: 6px; cursor: pointer; font-size: 13px; }
-        .pl-modal-btn.cancel { background: #f0f0f0; color: #666; }
-        .pl-modal-btn.confirm { background: #ff6b6b; color: #fff; }
-    `;
+            const hide = () => {
+                if (toast.firstElementChild) {
+                    toast.firstElementChild.style.animation = 'pl-toast-out 0.3s ease';
+                    setTimeout(() => toast.innerHTML = '', 300);
+                }
+            };
 
-    function initUI() {
-        const bar = document.createElement('div');
-        bar.id = 'playlist-bar';
-        bar.innerHTML = `
-            <div id="playlist-toggle">▶</div>
-            <div id="playlist-panel">
-                <!-- Player Control Bar -->
-                <div class="pl-player">
-                    <div class="pl-now-playing">
-                        <img class="pl-now-thumb" id="now-thumb" src="" alt="" style="display:none">
-                        <div class="pl-now-info">
-                            <div class="pl-now-title" id="now-title">未在播放</div>
-                            <div class="pl-now-source" id="now-source">-</div>
+            toast.onclick = hide;
+            setTimeout(hide, 4000);
+        },
+
+        confirm: (message, title = '确认') => {
+            return new Promise(resolve => {
+                let modal = $('#pl-confirm-modal');
+                if (!modal) {
+                    modal = document.createElement('div');
+                    modal.id = 'pl-confirm-modal';
+                    document.body.appendChild(modal);
+                }
+
+                modal.innerHTML = `
+                    <div style="
+                        position: fixed;
+                        top: 0;
+                        left: 0;
+                        width: 100%;
+                        height: 100%;
+                        background: rgba(0,0,0,0.5);
+                        z-index: 2147483647;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                    ">
+                        <div style="
+                            background: white;
+                            padding: 24px;
+                            border-radius: 12px;
+                            max-width: 320px;
+                            width: 90%;
+                            box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+                        ">
+                            <div style="font-size: 16px; font-weight: 600; margin-bottom: 8px; color: #222;">${title}</div>
+                            <div style="font-size: 14px; color: #666; margin-bottom: 20px;">${message}</div>
+                            <div style="display: flex; gap: 12px;">
+                                <button id="pl-confirm-cancel" style="flex:1;padding:10px;border:1px solid #ddd;border-radius:8px;background:#fff;cursor:pointer;font-size:14px;color:#666;">取消</button>
+                                <button id="pl-confirm-ok" style="flex:1;padding:10px;border:none;border-radius:8px;background:#FF6B6B;cursor:pointer;font-size:14px;color:#fff;">确定</button>
+                            </div>
                         </div>
                     </div>
-                    <div class="pl-controls-main">
-                        <button class="pl-control-btn" id="btn-prev" title="上一首">⏮</button>
-                        <button class="pl-control-btn play" id="btn-play" title="播放/暂停">▶</button>
-                        <button class="pl-control-btn" id="btn-next" title="下一首">⏭</button>
+                `;
+
+                $('#pl-confirm-ok', modal).onclick = () => {
+                    modal.innerHTML = '';
+                    resolve(true);
+                };
+                $('#pl-confirm-cancel', modal).onclick = () => {
+                    modal.innerHTML = '';
+                    resolve(false);
+                };
+                modal.onclick = (e) => {
+                    if (e.target === modal.firstElementChild) {
+                        modal.innerHTML = '';
+                        resolve(false);
+                    }
+                };
+            });
+        }
+    };
+
+    // ==================== Styles ====================
+    const styles = `
+        @keyframes pl-toast-in {
+            from { transform: translateX(100%); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+        @keyframes pl-toast-out {
+            from { transform: translateX(0); opacity: 1; }
+            to { transform: translateX(100%); opacity: 0; }
+        }
+
+        /* Quick Add Button - Fixed position, separate from bar */
+        #playlist-quick-add {
+            position: fixed;
+            right: 6px;
+            top: calc(50% - 70px);
+            width: 28px;
+            height: 28px;
+            background: #FF6B6B;
+            border-radius: 50%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            box-shadow: 0 2px 6px rgba(255,107,107,0.4);
+            font-size: 18px;
+            color: white;
+            line-height: 1;
+            transition: all 0.2s;
+            z-index: 99998;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        #playlist-quick-add:hover {
+            background: #FF5252;
+            box-shadow: 0 3px 10px rgba(255,107,107,0.5);
+            transform: scale(1.08);
+        }
+        #playlist-quick-add.success {
+            background: #4CAF50;
+        }
+
+        /* Toggle Button - Fixed position */
+        #playlist-toggle {
+            position: fixed;
+            right: 0;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 40px;
+            height: 100px;
+            background: #fff;
+            border-radius: 8px 0 0 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            font-size: 20px;
+            color: #222;
+            z-index: 99997;
+            transition: all 0.2s;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        #playlist-toggle:hover {
+            background: #f7f7f7;
+            color: #FF6B6B;
+        }
+        #playlist-toggle .pl-icon {
+            pointer-events: none;
+        }
+
+        /* Auto Jump Indicator */
+        #autojump-indicator {
+            position: absolute;
+            top: 6px;
+            right: 6px;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background: #999;
+            transition: all 0.2s;
+            z-index: 2;
+            cursor: pointer;
+        }
+        #autojump-indicator.active {
+            background: #FF6B6B;
+            box-shadow: 0 0 8px rgba(255,107,107,0.6);
+        }
+        #autojump-indicator.disabled {
+            background: #999;
+            opacity: 0.5;
+        }
+        #autojump-indicator:hover {
+            transform: scale(1.2);
+        }
+
+        /* Main Panel - Fixed position */
+        #playlist-panel {
+            position: fixed;
+            right: 40px;
+            top: 50%;
+            transform: translateY(-50%);
+            width: 360px;
+            min-height: 480px;
+            max-height: min(680px, calc(100vh - 40px));
+            background: #fff;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.15);
+            display: none;
+            flex-direction: column;
+            overflow: hidden;
+            z-index: 99996;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        #playlist-panel.expanded {
+            display: flex;
+        }
+
+        @media (max-height: 480px) {
+            #playlist-panel {
+                top: 20px;
+                transform: none;
+                max-height: calc(100vh - 40px);
+            }
+        }
+
+        /* Player Control Bar */
+        .pl-player {
+            height: 160px;
+            flex-shrink: 0;
+            position: relative;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+        .pl-player-bg {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 120px;
+            background-size: cover;
+            background-position: center;
+            filter: blur(20px) brightness(0.6);
+            z-index: 0;
+        }
+        .pl-player-content {
+            position: relative;
+            z-index: 1;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            padding: 12px 16px;
+            box-sizing: border-box;
+        }
+        .pl-player-top {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+            text-align: center;
+            gap: 6px;
+        }
+
+        /* Controls Row - Main Play Button */
+        .pl-player-main-ctrls {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 12px;
+            margin-top: 4px;
+        }
+        .pl-prev-btn, .pl-next-btn {
+            width: 32px;
+            height: 32px;
+            border: none;
+            background: rgba(255,255,255,0.15);
+            border-radius: 50%;
+            color: white;
+            font-size: 14px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+        }
+        .pl-prev-btn:hover:not(:disabled),
+        .pl-next-btn:hover:not(:disabled) {
+            background: rgba(255,255,255,0.25);
+        }
+        .pl-prev-btn:disabled,
+        .pl-next-btn:disabled {
+            opacity: 0.3;
+            cursor: not-allowed;
+        }
+        .pl-main-play {
+            width: 48px;
+            height: 48px;
+            border: none;
+            background: #FF6B6B;
+            border-radius: 50%;
+            color: white;
+            font-size: 18px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+        }
+        .pl-main-play:hover:not(:disabled) {
+            background: #FF5252;
+            transform: scale(1.05);
+        }
+        .pl-main-play:disabled {
+            background: #666;
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+
+        .pl-player-info-row {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 2px;
+            max-width: 100%;
+            overflow: hidden;
+        }
+        .pl-player-url {
+            font-size: 10px;
+            color: rgba(255,255,255,0.5);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 200px;
+        }
+        .pl-player-title {
+            font-size: 13px;
+            font-weight: 500;
+            color: #fff;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 280px;
+        }
+        .pl-player-title-marquee {
+            animation: pl-marquee 12s linear infinite;
+        }
+        @keyframes pl-marquee {
+            0%, 20% { transform: translateX(0); }
+            80%, 100% { transform: translateX(-50%); }
+        }
+
+        .pl-player-count {
+            position: absolute;
+            bottom: 8px;
+            right: 12px;
+            font-size: 10px;
+            color: rgba(255,255,255,0.5);
+        }
+
+        /* Empty player state */
+        .pl-player-empty {
+            height: 120px;
+            background: linear-gradient(180deg, #2a2a2a 0%, #1a1a1a 100%);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            color: rgba(255,255,255,0.5);
+            font-size: 13px;
+            gap: 8px;
+        }
+
+        /* Player Bottom Controls Row */
+        .pl-player-ctrls {
+            height: 40px;
+            background: #333;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 24px;
+            padding: 0 16px;
+        }
+        .pl-pctrl-btn {
+            width: 28px;
+            height: 28px;
+            border: none;
+            background: transparent;
+            color: white;
+            font-size: 12px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            border-radius: 6px;
+            transition: all 0.2s;
+            padding: 0;
+            margin: 0;
+        }
+        .pl-pctrl-btn:hover:not(:disabled) {
+            background: rgba(255,255,255,0.15);
+        }
+        .pl-pctrl-btn:disabled {
+            color: #666;
+            cursor: not-allowed;
+        }
+
+        /* Mode Selector - icons only */
+        .pl-mode-row {
+            display: flex;
+            justify-content: center;
+            gap: 12px;
+            padding: 6px 0;
+            background: #444;
+        }
+        .pl-mode-icon {
+            width: 28px;
+            height: 26px;
+            border: none;
+            background: transparent;
+            color: #999;
+            font-size: 13px;
+            cursor: pointer;
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.2s;
+            padding: 0;
+            margin: 0;
+        }
+        .pl-mode-icon:hover {
+            color: #fff;
+            background: rgba(255,255,255,0.1);
+        }
+        .pl-mode-icon.active {
+            color: #FF6B6B;
+            background: rgba(255,107,107,0.15);
+        }
+
+        /* List Selector */
+        .pl-list-bar {
+            height: 54px;
+            padding: 10px 12px;
+            border-bottom: 1px solid #e5e5e5;
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            background: #f7f7f7;
+            flex-shrink: 0;
+            box-sizing: border-box;
+        }
+        .pl-list-select {
+            flex: 1;
+            padding: 8px 10px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 13px;
+            background: #fff;
+            cursor: pointer;
+            height: 34px;
+            box-sizing: border-box;
+        }
+        .pl-icon-btn {
+            width: 34px;
+            height: 34px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            background: #fff;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 12px;
+            color: #555;
+            box-sizing: border-box;
+            padding: 0;
+            flex-shrink: 0;
+        }
+        .pl-icon-btn:hover {
+            background: #f0f0f0;
+            border-color: #ccc;
+        }
+
+        /* Add Button */
+        .pl-add-section {
+            padding: 10px 12px;
+            border-bottom: 1px solid #e5e5e5;
+            flex-shrink: 0;
+        }
+        .pl-add-btn {
+            width: 100%;
+            padding: 8px;
+            border: 2px dashed #FF6B6B;
+            border-radius: 8px;
+            background: #fff5f5;
+            color: #FF6B6B;
+            font-size: 13px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: all 0.2s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            height: 38px;
+            box-sizing: border-box;
+        }
+        .pl-add-btn:hover {
+            background: #FF6B6B;
+            color: #fff;
+            border-style: solid;
+        }
+        .pl-add-btn.success {
+            background: #4caf50;
+            border-color: #4caf50;
+            color: #fff;
+            border-style: solid;
+        }
+
+        /* Video List */
+        .pl-content {
+            flex: 1;
+            overflow-y: auto;
+            padding: 8px;
+            min-height: 0;
+        }
+        .pl-video-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            cursor: pointer;
+            position: relative;
+            height: 56px;
+            box-sizing: border-box;
+            margin-bottom: 4px;
+            transition: background 0.15s;
+        }
+        .pl-video-item:hover {
+            background: #f7f7f7;
+        }
+        .pl-video-item.active {
+            background: #fff0f0;
+        }
+        .pl-video-item.active::before {
+            content: '';
+            position: absolute;
+            left: 0;
+            top: 4px;
+            bottom: 4px;
+            width: 3px;
+            background: #FF6B6B;
+            border-radius: 0 2px 2px 0;
+        }
+
+        .pl-drag-handle {
+            cursor: grab;
+            padding: 2px 4px;
+            color: #bbb;
+            font-size: 10px;
+            line-height: 1;
+            user-select: none;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 1px;
+        }
+        .pl-drag-handle span {
+            line-height: 0.8;
+        }
+        .pl-drag-handle:active {
+            cursor: grabbing;
+        }
+        .pl-video-item.active .pl-drag-handle {
+            visibility: hidden;
+        }
+
+        .pl-video-index {
+            width: 20px;
+            text-align: center;
+            font-size: 12px;
+            color: #999;
+        }
+        .pl-video-item.active .pl-video-index {
+            display: none;
+        }
+        .pl-playing-icon {
+            width: 20px;
+            text-align: center;
+            color: #FF6B6B;
+            font-size: 12px;
+            display: none;
+        }
+        .pl-video-item.active .pl-playing-icon {
+            display: block;
+        }
+
+        .pl-video-thumb {
+            width: 56px;
+            height: 40px;
+            border-radius: 4px;
+            object-fit: cover;
+            background: #eee;
+            flex-shrink: 0;
+        }
+        .pl-video-info {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+        }
+        .pl-video-title {
+            font-size: 13px;
+            color: #222;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            margin-bottom: 2px;
+        }
+        .pl-video-item.active .pl-video-title {
+            font-weight: 500;
+            color: #FF6B6B;
+        }
+        .pl-video-url {
+            font-size: 11px;
+            color: #717171;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .pl-actions {
+            display: flex;
+            gap: 4px;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+        .pl-video-item:hover .pl-actions {
+            opacity: 1;
+        }
+        .pl-action-btn {
+            padding: 4px 8px;
+            font-size: 11px;
+            border: none;
+            border-radius: 4px;
+            background: #f0f0f0;
+            cursor: pointer;
+            color: #666;
+            height: 24px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .pl-action-btn:hover {
+            background: #e0e0e0;
+        }
+        .pl-action-btn.delete:hover {
+            background: #FF6B6B;
+            color: white;
+        }
+
+        .pl-empty {
+            text-align: center;
+            padding: 32px 20px;
+            color: #999;
+            font-size: 13px;
+            line-height: 1.6;
+        }
+
+        /* Footer */
+        .pl-footer {
+            padding: 8px 12px;
+            border-top: 1px solid #e5e5e5;
+            display: flex;
+            gap: 8px;
+            background: #f7f7f7;
+            flex-shrink: 0;
+            box-sizing: border-box;
+            height: 44px;
+            align-items: center;
+        }
+        .pl-footer-btn {
+            flex: 1;
+            padding: 6px 8px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            background: #fff;
+            cursor: pointer;
+            font-size: 12px;
+            color: #555;
+            height: 28px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+        .pl-footer-btn:hover {
+            background: #f0f0f0;
+            border-color: #ccc;
+        }
+
+        /* Modal */
+        .pl-modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.4);
+            z-index: 2147483647;
+            display: none;
+            align-items: center;
+            justify-content: center;
+        }
+        .pl-modal-overlay.show {
+            display: flex;
+        }
+        .pl-modal {
+            background: #fff;
+            padding: 20px;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.2);
+            width: 280px;
+            box-sizing: border-box;
+        }
+        .pl-modal-title {
+            font-size: 16px;
+            font-weight: 600;
+            margin-bottom: 16px;
+            color: #222;
+        }
+        .pl-modal-input {
+            width: 100%;
+            padding: 10px 12px;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            margin-bottom: 16px;
+            font-size: 14px;
+            box-sizing: border-box;
+            outline: none;
+        }
+        .pl-modal-input:focus {
+            border-color: #FF6B6B;
+        }
+        .pl-modal-btns {
+            display: flex;
+            gap: 10px;
+        }
+        .pl-modal-btn {
+            flex: 1;
+            padding: 10px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            font-size: 14px;
+            transition: all 0.2s;
+        }
+        .pl-modal-btn.cancel {
+            background: #f0f0f0;
+            color: #666;
+        }
+        .pl-modal-btn.cancel:hover {
+            background: #e0e0e0;
+        }
+        .pl-modal-btn.confirm {
+            background: #FF6B6B;
+            color: #fff;
+        }
+        .pl-modal-btn.confirm:hover {
+            background: #FF5252;
+        }
+
+        /* Settings Panel */
+        .pl-settings-panel {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: #fff;
+            z-index: 10;
+            padding: 16px;
+            display: none;
+            flex-direction: column;
+            box-sizing: border-box;
+        }
+        .pl-settings-panel.show {
+            display: flex;
+        }
+        .pl-settings-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid #e5e5e5;
+            margin-bottom: 16px;
+        }
+        .pl-settings-back {
+            width: 32px;
+            height: 32px;
+            border: none;
+            background: #f7f7f7;
+            border-radius: 6px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 14px;
+        }
+        .pl-settings-title {
+            font-size: 16px;
+            font-weight: 600;
+            color: #222;
+        }
+        .pl-settings-content {
+            flex: 1;
+            overflow-y: auto;
+        }
+        .pl-setting-item {
+            padding: 16px 0;
+            border-bottom: 1px solid #f0f0f0;
+        }
+        .pl-setting-label {
+            font-size: 14px;
+            color: #222;
+            margin-bottom: 8px;
+        }
+        .pl-setting-desc {
+            font-size: 12px;
+            color: #999;
+        }
+        .pl-setting-control {
+            margin-top: 8px;
+        }
+        .pl-toggle {
+            display: inline-block;
+            width: 44px;
+            height: 24px;
+            background: #ddd;
+            border-radius: 12px;
+            position: relative;
+            cursor: pointer;
+            transition: background 0.2s;
+        }
+        .pl-toggle.active {
+            background: #FF6B6B;
+        }
+        .pl-toggle::after {
+            content: '';
+            position: absolute;
+            width: 20px;
+            height: 20px;
+            background: #fff;
+            border-radius: 50%;
+            top: 2px;
+            left: 2px;
+            transition: transform 0.2s;
+        }
+        .pl-toggle.active::after {
+            transform: translateX(20px);
+        }
+        .pl-slider {
+            width: 100%;
+            height: 4px;
+            background: #e0e0e0;
+            border-radius: 2px;
+            outline: none;
+            -webkit-appearance: none;
+        }
+        .pl-slider::-webkit-slider-thumb {
+            -webkit-appearance: none;
+            width: 16px;
+            height: 16px;
+            background: #FF6B6B;
+            border-radius: 50%;
+            cursor: pointer;
+        }
+    `;
+
+    // ==================== UI Initialization ====================
+    function createUI() {
+        // Create Quick Add button
+        let quickAdd = $('#playlist-quick-add');
+        if (!quickAdd) {
+            quickAdd = document.createElement('div');
+            quickAdd.id = 'playlist-quick-add';
+            quickAdd.title = '快捷添加当前视频';
+            quickAdd.textContent = '+';
+            document.body.appendChild(quickAdd);
+        }
+
+        // Create Toggle button
+        let toggle = $('#playlist-toggle');
+        if (!toggle) {
+            toggle = document.createElement('div');
+            toggle.id = 'playlist-toggle';
+            toggle.innerHTML = '<span id="autojump-indicator"></span><span class="pl-icon">▶</span>';
+            document.body.appendChild(toggle);
+        }
+
+        // Create Panel
+        let panel = $('#playlist-panel');
+        if (!panel) {
+            panel = document.createElement('div');
+            panel.id = 'playlist-panel';
+            panel.innerHTML = `
+                <!-- Player Control Bar -->
+                <div class="pl-player" id="player-area">
+                    <div class="pl-player-bg" id="player-bg"></div>
+                    <div class="pl-player-content">
+                        <div class="pl-player-top">
+                            <div class="pl-player-main-ctrls">
+                                <button class="pl-prev-btn" id="btn-prev-main" title="上一首">⏮</button>
+                                <button class="pl-main-play" id="btn-play-main">▶</button>
+                                <button class="pl-next-btn" id="btn-next-main" title="下一首">⏭</button>
+                            </div>
+                            <div class="pl-player-info-row">
+                                <div class="pl-player-url" id="player-url"></div>
+                                <div class="pl-player-title" id="player-title">点击列表项开始播放</div>
+                            </div>
+                            <div class="pl-player-count" id="player-count"></div>
+                        </div>
                     </div>
-                    <div class="pl-progress" id="pl-progress">0 / 0</div>
+                    <div class="pl-player-ctrls">
+                        <button class="pl-pctrl-btn" id="btn-rewind" title="快退 -10s">⏪</button>
+                        <button class="pl-pctrl-btn" id="btn-play-sub" title="播放/暂停">⏯</button>
+                        <button class="pl-pctrl-btn" id="btn-forward" title="快进 +10s">⏩</button>
+                    </div>
+                    <div class="pl-mode-row">
+                        <button class="pl-mode-icon active" data-mode="sequence" title="顺序播放">▶</button>
+                        <button class="pl-mode-icon" data-mode="loop" title="列表循环">🔁</button>
+                        <button class="pl-mode-icon" data-mode="random" title="随机播放">🔀</button>
+                        <button class="pl-mode-icon" data-mode="single" title="单曲循环">🔂</button>
+                    </div>
                 </div>
 
                 <!-- List Selector -->
@@ -167,7 +1050,7 @@
                     <button class="pl-icon-btn" id="btn-del-list" title="删除列表">🗑</button>
                 </div>
 
-                <!-- Add Current Page -->
+                <!-- Add Button -->
                 <div class="pl-add-section">
                     <button class="pl-add-btn" id="btn-add-current">
                         <span>+</span> 添加到列表
@@ -179,23 +1062,54 @@
                     <div id="video-list"></div>
                 </div>
 
-                <!-- Mode Selector -->
-                <div class="pl-mode-bar">
-                    <button class="pl-mode-btn active" data-mode="sequence">▶ 顺序</button>
-                    <button class="pl-mode-btn" data-mode="loop">🔁 循环</button>
-                    <button class="pl-mode-btn" data-mode="random">🔀 随机</button>
-                    <button class="pl-mode-btn" data-mode="single">🔂 单曲</button>
-                </div>
-
                 <!-- Footer -->
                 <div class="pl-footer">
-                    <button class="pl-footer-btn" id="btn-export">导出JSON</button>
-                    <button class="pl-footer-btn" id="btn-import">导入JSON</button>
+                    <button class="pl-icon-btn" id="btn-settings" title="设置">⚙</button>
+                    <button class="pl-footer-btn" id="btn-export">导出</button>
+                    <button class="pl-footer-btn" id="btn-import">导入</button>
                     <input type="file" id="import-file" accept=".json" style="display:none">
                 </div>
-            </div>
-            <div class="pl-modal" id="modal">
-                <div class="pl-modal-content">
+
+                <!-- Settings Panel -->
+                <div class="pl-settings-panel" id="settings-panel">
+                    <div class="pl-settings-header">
+                        <button class="pl-settings-back" id="btn-settings-back">←</button>
+                        <span class="pl-settings-title">设置</span>
+                    </div>
+                    <div class="pl-settings-content">
+                        <div class="pl-setting-item">
+                            <div class="pl-setting-label">自动展开面板</div>
+                            <div class="pl-setting-desc">鼠标悬停在侧边按钮上时自动展开面板</div>
+                            <div class="pl-setting-control">
+                                <div class="pl-toggle" id="setting-auto-expand"></div>
+                            </div>
+                        </div>
+                        <div class="pl-setting-item">
+                            <div class="pl-setting-label">自动收起延迟</div>
+                            <div class="pl-setting-desc">鼠标离开后多久自动收起面板（毫秒）</div>
+                            <div class="pl-setting-control">
+                                <input type="range" class="pl-slider" id="setting-collapse-delay" min="0" max="2000" step="100">
+                                <div style="font-size: 12px; color: #666; margin-top: 4px;"><span id="collapse-delay-value">500</span>ms</div>
+                            </div>
+                        </div>
+                        <div class="pl-setting-item">
+                            <div class="pl-setting-label">主题色</div>
+                            <div class="pl-setting-desc">当前不支持修改（开发中）</div>
+                        </div>
+                    </div>
+                </div>
+            `;
+            document.body.appendChild(panel);
+        }
+
+        // Create Modal
+        let modalOverlay = $('#pl-modal-overlay');
+        if (!modalOverlay) {
+            modalOverlay = document.createElement('div');
+            modalOverlay.id = 'pl-modal-overlay';
+            modalOverlay.className = 'pl-modal-overlay';
+            modalOverlay.innerHTML = `
+                <div class="pl-modal">
                     <div class="pl-modal-title" id="modal-title">输入</div>
                     <input type="text" class="pl-modal-input" id="modal-input" placeholder="">
                     <div class="pl-modal-btns">
@@ -203,39 +1117,57 @@
                         <button class="pl-modal-btn confirm" id="modal-ok">确定</button>
                     </div>
                 </div>
-            </div>
-        `;
-        document.body.appendChild(bar);
+            `;
+            document.body.appendChild(modalOverlay);
+        }
 
-        const style = document.createElement('style');
-        style.textContent = styles;
-        document.head.appendChild(style);
+        // Inject styles if not present
+        if (!$('#playlist-styles')) {
+            const style = document.createElement('style');
+            style.id = 'playlist-styles';
+            style.textContent = styles;
+            document.head.appendChild(style);
+        }
 
         return {
-            bar,
-            toggle: $('#playlist-toggle'),
-            panel: $('#playlist-panel'),
+            quickAdd,
+            toggle,
+            panel,
+            modalOverlay,
+            autoJumpIndicator: $('#autojump-indicator'),
+            playerTitle: $('#player-title'),
+            playerUrl: $('#player-url'),
+            playerCount: $('#player-count'),
+            playerBg: $('#player-bg'),
             listSelect: $('#list-select'),
             videoList: $('#video-list'),
             addBtn: $('#btn-add-current'),
-            nowThumb: $('#now-thumb'),
-            nowTitle: $('#now-title'),
-            nowSource: $('#now-source'),
-            progress: $('#pl-progress'),
-            modal: $('#modal'),
+            settingsPanel: $('#settings-panel'),
             modalTitle: $('#modal-title'),
             modalInput: $('#modal-input'),
         };
     }
 
-    // ==================== Core ====================
-    function createApp() {
-        const ui = initUI();
+    // ==================== App Logic ====================
+    function initApp() {
+        const ui = createUI();
+
         let lists = storage.getLists();
         let currentListId = storage.currentListId();
         let playMode = storage.playMode();
         let currentIndex = storage.currentIndex();
-        let expanded = false;
+        let autoJump = storage.autoJump();
+        let expanded = storage.panelOpen();
+        let settings = storage.getSettings();
+        let expandTimer = null;
+        let collapseTimer = null;
+        let openedByClick = false; // 追踪是否由点击展开
+
+        // Ensure we have a valid list
+        if (lists.length === 0) {
+            lists = [{ id: 'default', name: '默认列表', videos: [] }];
+            currentListId = 'default';
+        }
 
         function getCurrentList() {
             return lists.find(l => l.id === currentListId) || lists[0];
@@ -245,36 +1177,127 @@
             storage.saveLists(lists);
             storage.setCurrentList(currentListId);
             storage.setCurrentIndex(currentIndex);
+            storage.setPlayMode(playMode);
+            storage.saveSettings(settings);
+            storage.setAutoJump(autoJump);
         }
 
+        function savePanelState() {
+            storage.setPanelOpen(expanded);
+        }
+
+        // ========== Auto JumpIndicator ==========
+        function updateAutoJumpIndicator() {
+            const currentNormalized = normalizeUrl(location.href);
+            const inAnyList = lists.some(l =>
+                l.videos.some(v => normalizeUrl(v.url) === currentNormalized)
+            );
+
+            const indicator = ui.autoJumpIndicator;
+            if (!indicator) return;
+
+            if (!inAnyList) {
+                indicator.className = 'disabled';
+                indicator.title = '当前视频不在播放列表中';
+            } else if (autoJump) {
+                indicator.className = 'active';
+                indicator.title = '自动跳转已开启 (点击关闭)';
+            } else {
+                indicator.className = '';
+                indicator.title = '自动跳转已关闭 (点击开启)';
+            }
+        }
+
+        function toggleAutoJump(e) {
+            if (e) e.stopPropagation();
+            const currentNormalized = normalizeUrl(location.href);
+            const inAnyList = lists.some(l =>
+                l.videos.some(v => normalizeUrl(v.url) === currentNormalized)
+            );
+
+            if (!inAnyList) {
+                notify.toast('当前视频不在播放列表中', 'warning');
+                return;
+            }
+
+            autoJump = !autoJump;
+            storage.setAutoJump(autoJump);
+            updateAutoJumpIndicator();
+            notify.toast(autoJump ? '自动跳转已开启' : '自动跳转已关闭', 'success');
+        }
+
+        // ========== Player Display ==========
         function updatePlayerDisplay() {
             const list = getCurrentList();
+            const hasVideo = list.videos.length > 0;
+
+            const btnPrevMain = $('#btn-prev-main');
+            const btnNextMain = $('#btn-next-main');
+            const btnRewind = $('#btn-rewind');
+            const btnForward = $('#btn-forward');
+            const btnPlaySub = $('#btn-play-sub');
+            const btnPlayMain = $('#btn-play-main');
+
+            if (btnPrevMain) btnPrevMain.disabled = !hasVideo;
+            if (btnNextMain) btnNextMain.disabled = !hasVideo;
+            if (btnRewind) btnRewind.disabled = !hasVideo;
+            if (btnForward) btnForward.disabled = !hasVideo;
+            if (btnPlaySub) btnPlaySub.disabled = !hasVideo;
+            if (btnPlayMain) btnPlayMain.disabled = !hasVideo;
+
             const video = list.videos[currentIndex];
 
-            ui.progress.textContent = `${list.videos.length > 0 ? currentIndex + 1 : 0} / ${list.videos.length}`;
-
             if (video) {
-                ui.nowTitle.textContent = video.title || '未命名';
-                ui.nowSource.textContent = new URL(video.url).hostname;
                 if (video.thumb) {
-                    ui.nowThumb.src = video.thumb;
-                    ui.nowThumb.style.display = 'block';
+                    ui.playerBg.style.backgroundImage = `url(${video.thumb})`;
+                    ui.playerBg.style.display = 'block';
                 } else {
-                    ui.nowThumb.style.display = 'none';
+                    ui.playerBg.style.display = 'none';
                 }
-                $('#btn-play').textContent = isCurrentUrl(video.url) ? '⏸' : '▶';
+
+                const titleText = video.title || '未命名';
+                if (titleText.length > 18) {
+                    const fullText = titleText + '&nbsp;&nbsp;&nbsp;&nbsp;' + titleText + '&nbsp;&nbsp;&nbsp;&nbsp;';
+                    ui.playerTitle.innerHTML = fullText;
+                    ui.playerTitle.classList.add('pl-player-title-marquee');
+                } else {
+                    ui.playerTitle.textContent = titleText;
+                    ui.playerTitle.classList.remove('pl-player-title-marquee');
+                }
+
+                let hostname = '';
+                try {
+                    hostname = new URL(video.url).hostname;
+                } catch {}
+                ui.playerUrl.textContent = hostname;
+                ui.playerCount.textContent = `第 ${currentIndex + 1} / ${list.videos.length} 首`;
+
+                const isCurrent = isCurrentUrl(video.url);
+                if (btnPlayMain) btnPlayMain.textContent = isCurrent ? '⏸' : '▶';
             } else {
-                ui.nowTitle.textContent = '列表为空';
-                ui.nowSource.textContent = '点击上方按钮添加';
-                ui.nowThumb.style.display = 'none';
-                $('#btn-play').textContent = '▶';
+                ui.playerBg.style.display = 'none';
+                ui.playerTitle.textContent = '列表为空';
+                ui.playerTitle.classList.remove('pl-player-title-marquee');
+                ui.playerUrl.textContent = '点击下方按钮添加视频';
+                ui.playerCount.textContent = '';
+                if (btnPlayMain) btnPlayMain.textContent = '▶';
             }
         }
 
         function isCurrentUrl(url) {
-            return location.href.split('?')[0] === url.split('?')[0];
+            return normalizeUrl(location.href) === normalizeUrl(url);
         }
 
+        function findCurrentVideoIndex() {
+            const list = getCurrentList();
+            const currentUrl = normalizeUrl(location.href);
+            return list.videos.findIndex(v => {
+                const vUrl = normalizeUrl(v.url);
+                return currentUrl === vUrl || currentUrl.includes(vUrl) || vUrl.includes(currentUrl);
+            });
+        }
+
+        // ========== Render Functions ==========
         function renderLists() {
             ui.listSelect.innerHTML = lists.map(l =>
                 `<option value="${l.id}" ${l.id === currentListId ? 'selected' : ''}>${l.name}</option>`
@@ -283,31 +1306,33 @@
 
         function renderVideos() {
             const list = getCurrentList();
-            const container = ui.videoList;
+            const matchedIdx = findCurrentVideoIndex();
 
             if (list.videos.length === 0) {
-                container.innerHTML = '<div class="pl-empty">列表为空<br>点击上方「添加到列表」按钮</div>';
+                ui.videoList.innerHTML = '<div class="pl-empty">列表为空<br>点击上方「添加到列表」按钮</div>';
                 updatePlayerDisplay();
                 return;
             }
 
-            container.innerHTML = list.videos.map((v, i) => {
-                const isActive = i === currentIndex;
-                const hostname = new URL(v.url).hostname;
+            ui.videoList.innerHTML = list.videos.map((v, i) => {
+                const isActive = i === matchedIdx;
+                let hostname = '';
+                try {
+                    hostname = new URL(v.url).hostname;
+                } catch { hostname = ''; }
                 return `
                     <div class="pl-video-item ${isActive ? 'active' : ''}" data-id="${v.id}" draggable="true" data-index="${i}">
                         <span class="pl-video-index">${i + 1}</span>
                         <span class="pl-playing-icon">▶</span>
-                        <span class="pl-drag-handle">⋮<br>⋮</span>
+                        <div class="pl-drag-handle"><span>⋮</span><span>⋮</span></div>
                         <img class="pl-video-thumb" src="${v.thumb || ''}" alt="" onerror="this.style.display='none'">
                         <div class="pl-video-info">
                             <div class="pl-video-title">${v.title || '未命名'}</div>
                             <div class="pl-video-url">${hostname}</div>
                         </div>
                         <div class="pl-actions">
-                            <button class="pl-action-btn" data-action="play" data-idx="${i}">播放</button>
                             <button class="pl-action-btn" data-action="edit" data-idx="${i}">编辑</button>
-                            <button class="pl-action-btn" data-action="del" data-idx="${i}">删除</button>
+                            <button class="pl-action-btn delete" data-action="del" data-idx="${i}">删除</button>
                         </div>
                     </div>
                 `;
@@ -315,16 +1340,17 @@
 
             initDragEvents();
             updatePlayerDisplay();
+            updateAutoJumpIndicator();
         }
 
+        // ========== Video Operations ==========
         function addCurrentPage() {
             const list = getCurrentList();
             const info = getVideoInfo();
 
-            // 防重复检测
-            if (list.videos.some(v => v.url === info.url)) {
-                alert('该视频已在当前列表中');
-                return;
+            if (list.videos.some(v => normalizeUrl(v.url) === normalizeUrl(info.url))) {
+                notify.toast('该视频已在当前列表中', 'warning');
+                return false;
             }
 
             list.videos.push({
@@ -336,14 +1362,20 @@
 
             save();
             renderVideos();
+            notify.toast('添加成功', 'success');
+            return true;
+        }
 
-            // 成功反馈
-            ui.addBtn.classList.add('success');
-            ui.addBtn.innerHTML = '<span>✓</span> 添加成功';
-            setTimeout(() => {
-                ui.addBtn.classList.remove('success');
-                ui.addBtn.innerHTML = '<span>+</span> 添加到列表';
-            }, 1000);
+        function quickAddHandler() {
+            const success = addCurrentPage();
+            if (success) {
+                ui.quickAdd.textContent = '✓';
+                ui.quickAdd.classList.add('success');
+                setTimeout(() => {
+                    ui.quickAdd.textContent = '+';
+                    ui.quickAdd.classList.remove('success');
+                }, 1500);
+            }
         }
 
         function deleteVideo(idx) {
@@ -354,6 +1386,7 @@
             }
             save();
             renderVideos();
+            notify.toast('已删除', 'success');
         }
 
         function playVideo(idx) {
@@ -361,7 +1394,9 @@
             if (idx < 0 || idx >= list.videos.length) return;
             currentIndex = idx;
             save();
-            location.href = list.videos[idx].url;
+            sessionStorage.setItem('playlist_just_jumped', Date.now().toString());
+            const jumpUrl = buildUrlFromStart(list.videos[idx].url);
+            location.href = jumpUrl;
         }
 
         function playPrev() {
@@ -394,134 +1429,258 @@
         function togglePlay() {
             const list = getCurrentList();
             if (list.videos.length === 0) return;
-
             const video = list.videos[currentIndex];
             if (!video) return;
 
-            // 如果当前页面就是该视频，尝试控制播放
             if (isCurrentUrl(video.url)) {
                 const v = $('video');
                 if (v) {
                     if (v.paused) v.play();
                     else v.pause();
+                    updatePlayerDisplay();
+                    return;
+                }
+                if (location.hostname.includes('youtube.com')) {
+                    const ytPlayer = document.querySelector('#movie_player');
+                    if (ytPlayer && ytPlayer.getPlayerState) {
+                        if (ytPlayer.getPlayerState() === 1) ytPlayer.pauseVideo();
+                        else ytPlayer.playVideo();
+                        return;
+                    }
+                }
+                if (location.hostname.includes('bilibili.com')) {
+                    const playBtn = document.querySelector('.bpx-player-ctrl-play, .squirtle-video-playback, .bilibili-player-video-btn-start');
+                    if (playBtn) {
+                        playBtn.click();
+                        return;
+                    }
                 }
             } else {
                 playVideo(currentIndex);
             }
         }
 
+        function seekBackward() {
+            const v = $('video');
+            if (v) v.currentTime = Math.max(0, v.currentTime - 10);
+        }
+
+        function seekForward() {
+            const v = $('video');
+            if (v) v.currentTime = Math.min(v.duration, v.currentTime + 10);
+        }
+
+        // ========== Drag & Drop ==========
         function initDragEvents() {
             let dragSrc = null;
             $$('.pl-video-item').forEach(item => {
                 item.addEventListener('dragstart', e => {
                     dragSrc = item;
-                    item.classList.add('dragging');
+                    item.style.opacity = '0.5';
                     e.dataTransfer.effectAllowed = 'move';
                 });
                 item.addEventListener('dragend', () => {
-                    item.classList.remove('dragging');
-                    $$('.pl-video-item').forEach(i => i.classList.remove('drag-over'));
+                    item.style.opacity = '1';
+                    $$('.pl-video-item').forEach(i => {
+                        i.style.borderTop = '';
+                        i.style.borderBottom = '';
+                    });
                 });
                 item.addEventListener('dragover', e => {
                     e.preventDefault();
-                    if (item !== dragSrc) item.classList.add('drag-over');
+                    if (item !== dragSrc) {
+                        const rect = item.getBoundingClientRect();
+                        const midY = rect.top + rect.height / 2;
+                        if (e.clientY < midY) {
+                            item.style.borderTop = '2px solid #FF6B6B';
+                            item.style.borderBottom = '';
+                        } else {
+                            item.style.borderTop = '';
+                            item.style.borderBottom = '2px solid #FF6B6B';
+                        }
+                    }
                 });
                 item.addEventListener('dragleave', () => {
-                    item.classList.remove('drag-over');
+                    item.style.borderTop = '';
+                    item.style.borderBottom = '';
                 });
                 item.addEventListener('drop', e => {
                     e.preventDefault();
-                    item.classList.remove('drag-over');
+                    e.stopPropagation();
+                    item.style.borderTop = '';
+                    item.style.borderBottom = '';
                     if (!dragSrc || dragSrc === item) return;
+
+                    const rect = item.getBoundingClientRect();
+                    const midY = rect.top + rect.height / 2;
+                    const insertAfter = e.clientY >= midY;
+
                     const from = +dragSrc.dataset.index;
                     const to = +item.dataset.index;
                     const list = getCurrentList();
                     const [removed] = list.videos.splice(from, 1);
-                    list.videos.splice(to, 0, removed);
-                    // 更新当前索引
-                    if (currentIndex === from) currentIndex = to;
-                    else if (currentIndex > from && currentIndex <= to) currentIndex--;
-                    else if (currentIndex < from && currentIndex >= to) currentIndex++;
+                    const adjustedTo = insertAfter && to < from ? to : (insertAfter ? to + 1 : to);
+                    const finalTo = Math.min(adjustedTo, list.videos.length);
+                    list.videos.splice(finalTo, 0, removed);
+
+                    if (currentIndex === from) currentIndex = finalTo;
+                    else if (currentIndex > from && currentIndex <= finalTo) currentIndex--;
+                    else if (currentIndex < from && currentIndex >= finalTo) currentIndex++;
+
                     save();
                     renderVideos();
                 });
             });
         }
 
+        // ========== Modal ==========
         function showModal(title, placeholder, value = '') {
             return new Promise(resolve => {
                 ui.modalTitle.textContent = title;
                 ui.modalInput.placeholder = placeholder;
                 ui.modalInput.value = value;
-                ui.modal.classList.add('show');
+                ui.modalOverlay.classList.add('show');
                 ui.modalInput.focus();
+                ui.modalInput.select();
+
+                let resolved = false;
                 const close = (val) => {
-                    ui.modal.classList.remove('show');
+                    if (resolved) return;
+                    resolved = true;
+                    ui.modalOverlay.classList.remove('show');
                     resolve(val);
                 };
-                $('#modal-ok').onclick = () => close(ui.modalInput.value);
-                $('#modal-cancel').onclick = () => close(null);
-                ui.modalInput.onkeydown = (e) => {
-                    if (e.key === 'Enter') close(ui.modalInput.value);
-                    if (e.key === 'Escape') close(null);
+
+                const handleOk = () => close(ui.modalInput.value.trim());
+                const handleCancel = () => close(null);
+                const handleKey = (e) => {
+                    if (e.key === 'Enter') handleOk();
+                    if (e.key === 'Escape') handleCancel();
+                };
+
+                $('#modal-ok', ui.modalOverlay).onclick = handleOk;
+                $('#modal-cancel', ui.modalOverlay).onclick = handleCancel;
+                ui.modalInput.onkeydown = handleKey;
+                ui.modalOverlay.onclick = (e) => {
+                    if (e.target === ui.modalOverlay) handleCancel();
                 };
             });
         }
 
-        // Event bindings
-        ui.toggle.onclick = () => {
-            expanded = !expanded;
-            ui.toggle.textContent = expanded ? '◀' : '▶';
-            ui.panel.classList.toggle('expanded', expanded);
-        };
+        // ========== Panel State ==========
+        function expand(byClick = false) {
+            clearTimeout(collapseTimer);
+            if (expanded) return;
+            expanded = true;
+            openedByClick = byClick;
+            savePanelState();
 
+            ui.toggle.innerHTML = '<span id="autojump-indicator"></span><span class="pl-icon">◀</span>';
+            const newIndicator = $('#autojump-indicator');
+            if (newIndicator) newIndicator.onclick = toggleAutoJump;
+            ui.panel.classList.add('expanded');
+
+            // Re-cache indicator reference
+            ui.autoJumpIndicator = newIndicator;
+            updateAutoJumpIndicator();
+        }
+
+        function collapse() {
+            clearTimeout(expandTimer);
+            if (!expanded) return;
+            expanded = false;
+            openedByClick = false;
+            savePanelState();
+
+            ui.toggle.innerHTML = '<span id="autojump-indicator"></span><span class="pl-icon">▶</span>';
+            const newIndicator = $('#autojump-indicator');
+            if (newIndicator) newIndicator.onclick = toggleAutoJump;
+            ui.panel.classList.remove('expanded');
+
+            // Re-cache indicator reference
+            ui.autoJumpIndicator = newIndicator;
+            updateAutoJumpIndicator();
+        }
+
+        // ========== Settings ==========
+        function openSettings() {
+            const autoExpandToggle = $('#setting-auto-expand');
+            const collapseDelaySlider = $('#setting-collapse-delay');
+            const collapseDelayValue = $('#collapse-delay-value');
+
+            if (autoExpandToggle) autoExpandToggle.className = settings.autoExpand ? 'pl-toggle active' : 'pl-toggle';
+            if (collapseDelaySlider) collapseDelaySlider.value = settings.autoCollapseDelay;
+            if (collapseDelayValue) collapseDelayValue.textContent = settings.autoCollapseDelay;
+
+            ui.settingsPanel.classList.add('show');
+        }
+
+        function closeSettings() {
+            ui.settingsPanel.classList.remove('show');
+        }
+
+        // ========== Event Bindings ==========
+        // Toggle button interactions
         ui.toggle.onmouseenter = () => {
-            if (!expanded) ui.toggle.textContent = '◀';
+            if (expanded) return;
+            if (settings.autoExpand) {
+                expandTimer = setTimeout(() => {
+                    expand(false);  // hover 模式展开
+                }, 200);
+            }
         };
-        ui.toggle.onmouseleave = () => {
-            if (!expanded) ui.toggle.textContent = '▶';
+        ui.toggle.onmouseleave = () => clearTimeout(expandTimer);
+        ui.toggle.onclick = (e) => {
+            if (e.target.id === 'autojump-indicator') return;
+            if (expanded) {
+                if (openedByClick) {
+                    // 常驻模式下点击 → 收起
+                    collapse();
+                } else {
+                    // hover 模式下点击 → 切换为常驻模式
+                    openedByClick = true;
+                    savePanelState();
+                    notify.toast('已固定面板', 'success');
+                }
+            } else {
+                // 收起状态下点击 → 展开并常驻
+                expand(true);
+            }
         };
 
+        // Initial indicator binding
+        if (ui.autoJumpIndicator) ui.autoJumpIndicator.onclick = toggleAutoJump;
+
+        // Panel hover interactions
+        ui.panel.onmouseenter = () => clearTimeout(collapseTimer);
+        ui.panel.onmouseleave = () => {
+            if (!openedByClick) {
+                collapseTimer = setTimeout(collapse, settings.autoCollapseDelay);
+            }
+        };
+
+        // Click outside to collapse
+        document.addEventListener('click', (e) => {
+            if (!expanded) return;
+            if (e.target === ui.panel || ui.panel.contains(e.target)) return;
+            if (e.target === ui.toggle || ui.toggle.contains(e.target)) return;
+            if (e.target === ui.modalOverlay || ui.modalOverlay.contains(e.target)) return;
+            // Only collapse if opened by click, or always allow click outside to close
+            collapse();
+        });
+
+        // Quick Add button
+        ui.quickAdd.onclick = quickAddHandler;
+
+        // List selection
         ui.listSelect.onchange = (e) => {
             currentListId = e.target.value;
             currentIndex = 0;
-            storage.setCurrentList(currentListId);
             save();
             renderVideos();
         };
 
-        $('#btn-new-list').onclick = async () => {
-            const name = await showModal('新建列表', '列表名称');
-            if (!name) return;
-            const id = Date.now().toString();
-            lists.push({ id, name, videos: [] });
-            currentListId = id;
-            currentIndex = 0;
-            save();
-            renderLists();
-            renderVideos();
-        };
-
-        $('#btn-rename').onclick = async () => {
-            const list = getCurrentList();
-            const name = await showModal('重命名列表', '新名称', list.name);
-            if (!name) return;
-            list.name = name;
-            save();
-            renderLists();
-        };
-
-        $('#btn-del-list').onclick = () => {
-            if (lists.length <= 1) return alert('至少保留一个列表');
-            if (!confirm('确定删除当前列表？')) return;
-            lists = lists.filter(l => l.id !== currentListId);
-            currentListId = lists[0].id;
-            currentIndex = 0;
-            save();
-            renderLists();
-            renderVideos();
-        };
-
+        // Mode buttons
         $$('[data-mode]').forEach(btn => {
             btn.onclick = () => {
                 playMode = btn.dataset.mode;
@@ -531,44 +1690,93 @@
             btn.classList.toggle('active', btn.dataset.mode === playMode);
         });
 
+        // Control buttons
         ui.addBtn.onclick = addCurrentPage;
+        $('#btn-play-main').onclick = togglePlay;
+        $('#btn-play-sub').onclick = togglePlay;
+        $('#btn-prev-main').onclick = playPrev;
+        $('#btn-next-main').onclick = playNext;
+        $('#btn-rewind').onclick = seekBackward;
+        $('#btn-forward').onclick = seekForward;
 
-        $('#btn-play').onclick = togglePlay;
-        $('#btn-prev').onclick = playPrev;
-        $('#btn-next').onclick = playNext;
-
+        // Video list interactions
         ui.videoList.onclick = (e) => {
             const btn = e.target.closest('[data-action]');
             if (!btn) {
-                // 点击整行播放
                 const item = e.target.closest('.pl-video-item');
-                if (item) playVideo(+item.dataset.index);
+                if (item) {
+                    e.stopPropagation();
+                    playVideo(+item.dataset.index);
+                }
                 return;
             }
             const idx = +btn.dataset.idx;
             const action = btn.dataset.action;
-            if (action === 'play') playVideo(idx);
+            e.stopPropagation();
             if (action === 'del') deleteVideo(idx);
             if (action === 'edit') {
                 const v = getCurrentList().videos[idx];
-                showModal('编辑视频', '标题', v.title).then(title => {
+                showModal('编辑视频', '视频标题', v.title).then(title => {
                     if (title === null) return;
-                    v.title = title;
+                    v.title = title.slice(0, 50);
                     save();
                     renderVideos();
+                    notify.toast('修改成功', 'success');
                 });
             }
         };
 
+        // List management buttons
+        $('#btn-new-list').onclick = async () => {
+            const name = await showModal('新建列表', '列表名称');
+            if (!name) return;
+            const id = Date.now().toString();
+            lists.push({ id, name: name.slice(0, 20), videos: [] });
+            currentListId = id;
+            currentIndex = 0;
+            save();
+            renderLists();
+            renderVideos();
+            notify.toast('列表创建成功', 'success');
+        };
+
+        $('#btn-rename').onclick = async () => {
+            const list = getCurrentList();
+            const name = await showModal('重命名列表', '新名称', list.name);
+            if (!name) return;
+            list.name = name.slice(0, 20);
+            save();
+            renderLists();
+            notify.toast('重命名成功', 'success');
+        };
+
+        $('#btn-del-list').onclick = async () => {
+            if (lists.length <= 1) {
+                notify.toast('至少保留一个列表', 'warning');
+                return;
+            }
+            const confirmed = await notify.confirm('确定删除当前列表吗？此操作不可撤销。', '删除列表');
+            if (!confirmed) return;
+            lists = lists.filter(l => l.id !== currentListId);
+            currentListId = lists[0].id;
+            currentIndex = 0;
+            save();
+            renderLists();
+            renderVideos();
+            notify.toast('列表已删除', 'success');
+        };
+
+        // Export / Import
         $('#btn-export').onclick = () => {
-            const data = { lists, currentListId, currentIndex, playMode };
+            const data = { lists, currentListId, currentIndex, playMode, settings, version: '2.1' };
             const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
-            a.download = `playlist-backup-${Date.now()}.json`;
+            a.download = `playlist-backup-${new Date().toISOString().slice(0,10)}.json`;
             a.click();
             URL.revokeObjectURL(url);
+            notify.toast('导出成功', 'success');
         };
 
         $('#btn-import').onclick = () => $('#import-file').click();
@@ -585,90 +1793,186 @@
                         currentListId = data.currentListId || lists[0]?.id || 'default';
                         currentIndex = data.currentIndex || 0;
                         playMode = data.playMode || 'sequence';
+                        settings = data.settings || settings;
                         save();
                         renderLists();
                         renderVideos();
                         $$('[data-mode]').forEach(b => b.classList.toggle('active', b.dataset.mode === playMode));
-                        alert('导入成功');
+                        notify.toast('导入成功', 'success');
                     } else {
-                        alert('无效的备份文件');
+                        notify.toast('无效的备份文件', 'error');
                     }
                 } catch {
-                    alert('导入失败');
+                    notify.toast('导入失败', 'error');
                 }
             };
             reader.readAsText(file);
         };
 
-        // Auto-play detection
+        // Settings
+        $('#btn-settings').onclick = openSettings;
+        $('#btn-settings-back').onclick = closeSettings;
+
+        $('#setting-auto-expand').onclick = () => {
+            settings.autoExpand = !settings.autoExpand;
+            $('#setting-auto-expand').className = settings.autoExpand ? 'pl-toggle active' : 'pl-toggle';
+            storage.saveSettings(settings);
+        };
+
+        $('#setting-collapse-delay').oninput = (e) => {
+            settings.autoCollapseDelay = parseInt(e.target.value, 10);
+            $('#collapse-delay-value').textContent = settings.autoCollapseDelay;
+            storage.saveSettings(settings);
+        };
+
+        // ========== Auto Play ==========
         function setupAutoPlay() {
+            if (!autoJump) return;
+
             const video = $('video');
             if (!video) return setTimeout(setupAutoPlay, 500);
 
-            video.addEventListener('ended', () => {
-                if (playMode === 'single') {
+            // Remove existing listeners to avoid duplicates
+            video.removeEventListener('ended', onVideoEnded);
+            video.addEventListener('ended', onVideoEnded);
+        }
+
+        function onVideoEnded() {
+            if (!autoJump) return;
+            if (playMode === 'single') {
+                const video = $('video');
+                if (video) {
                     video.currentTime = 0;
                     video.play();
-                } else {
-                    playNext();
                 }
-            });
-
-            // YouTube specific
-            if (typeof YT !== 'undefined' && YT.Player) {
-                const tryYT = () => {
-                    const ytPlayer = document.querySelector('#movie_player');
-                    if (ytPlayer && ytPlayer.getPlayerState) {
-                        const original = ytPlayer.addEventListener;
-                        ytPlayer.addEventListener('onStateChange', (e) => {
-                            if (e === 0) { // ENDED
-                                if (playMode === 'single') {
-                                    ytPlayer.seekTo(0);
-                                    ytPlayer.playVideo();
-                                } else {
-                                    playNext();
-                                }
-                            }
-                        });
-                    }
-                };
-                setTimeout(tryYT, 2000);
+            } else {
+                const list = getCurrentList();
+                const currentNormalized = normalizeUrl(location.href);
+                const currentInList = list.videos.some(v => normalizeUrl(v.url) === currentNormalized);
+                if (currentInList) playNext();
             }
         }
 
-        // Restore progress
+        function tryAutoPlay() {
+            const video = $('video');
+            if (video) {
+                const playPromise = video.play();
+                if (playPromise) playPromise.catch(() => {});
+                return;
+            }
+            if (location.hostname.includes('youtube.com')) {
+                const ytPlayer = document.querySelector('#movie_player');
+                if (ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();
+            }
+        }
+
         function restoreProgress() {
             const list = getCurrentList();
-            const currentUrl = location.href.replace(/[?&]t=\d+/, '');
-            const videoIdx = list.videos.findIndex(v => v.url.includes(currentUrl) || currentUrl.includes(v.url));
+            const currentUrl = location.href;
+            const currentNormalized = normalizeUrl(currentUrl);
+            const videoIdx = list.videos.findIndex(v => {
+                const vUrl = normalizeUrl(v.url);
+                return currentNormalized === vUrl || currentNormalized.includes(vUrl) || vUrl.includes(currentNormalized);
+            });
+
             if (videoIdx >= 0) {
                 currentIndex = videoIdx;
                 storage.setCurrentIndex(currentIndex);
-                renderVideos();
             }
-            updatePlayerDisplay();
+
+            renderVideos();
+
+            // Auto set currentTime for Bilibili
+            if (location.hostname.includes('bilibili.com')) {
+                const t = new URL(currentUrl).searchParams.get('t');
+                if (t === '0' || t === '0s') {
+                    // Bilibili视频元素加载需要时间，需要多次尝试
+                    const resetTime = () => {
+                        const video = $('video');
+                        if (video) {
+                            video.currentTime = 0;
+                            // 确保视频不会从上次位置继续
+                            video.addEventListener('loadedmetadata', () => {
+                                video.currentTime = 0;
+                            }, { once: true });
+                        }
+                    };
+                    // 多次尝试设置时间点
+                    setTimeout(resetTime, 100);
+                    setTimeout(resetTime, 500);
+                }
+            }
+
+            const justJumped = sessionStorage.getItem('playlist_just_jumped');
+            if (justJumped) {
+                sessionStorage.removeItem('playlist_just_jumped');
+                const jumpTime = parseInt(justJumped, 10);
+                if (Date.now() - jumpTime < 8000) {
+                    setTimeout(tryAutoPlay, 1500);
+                }
+            }
         }
 
-        // Init
+        // ========== Initialization ==========
         renderLists();
         renderVideos();
         setupAutoPlay();
         restoreProgress();
 
-        // Monitor URL changes (SPA)
+        // Restore panel state - 只有点击展开的面板才保持打开
+        if (expanded && openedByClick) {
+            expand(true);
+        } else {
+            expanded = false;
+            openedByClick = false;
+            savePanelState();
+            updateAutoJumpIndicator();
+        }
+
+        // Monitor URL changes for SPA navigation
         let lastUrl = location.href;
         setInterval(() => {
             if (location.href !== lastUrl) {
                 lastUrl = location.href;
                 restoreProgress();
                 setupAutoPlay();
+                updateAutoJumpIndicator();
             }
-        }, 1000);
+        }, 500);
     }
 
-    if (document.readyState === 'loading') {
-        document.addEventListener('DOMContentLoaded', createApp);
-    } else {
-        createApp();
+    // ========== Initialization Entry Point ==========
+    function init() {
+        if (!document.body) {
+            setTimeout(init, 100);
+            return;
+        }
+
+        // Prevent duplicate initialization
+        if (document.getElementById('playlist-panel')) {
+            return;
+        }
+
+        initApp();
     }
+
+    // Run initialization
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', init);
+    } else {
+        init();
+    }
+
+    // SPA navigation detection
+    let lastLocation = location.href;
+    setInterval(() => {
+        if (location.href !== lastLocation) {
+            lastLocation = location.href;
+            setTimeout(() => {
+                if (!document.getElementById('playlist-panel')) {
+                    init();
+                }
+            }, 1000);
+        }
+    }, 1000);
 })();
