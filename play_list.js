@@ -89,8 +89,8 @@
                     return 'https://www.youtube.com/watch?v=' + videoId;
                 }
             }
-            // Other sites: strip all params — video ID is in the pathname
-            return u.origin + u.pathname;
+            // Other sites: strip all params and trailing slash — video ID is in the pathname
+            return u.origin + u.pathname.replace(/\/$/, '');
         } catch {
             return url;
         }
@@ -1266,7 +1266,16 @@
 
         function findCurrentVideoIndex() {
             const list = getCurrentList();
-            return list.videos.findIndex(v => isVideoMatch(location.href, v.url));
+            const normalizedPage = normalizeUrl(location.href);
+            console.log('[play_lister] findCurrentVideoIndex: page=' + location.href + ' normalized=' + normalizedPage);
+            return list.videos.findIndex(v => {
+                const normalizedVideo = normalizeUrl(v.url);
+                const match = isVideoMatch(location.href, v.url);
+                if (!match) {
+                    console.log('[play_lister]   不匹配: stored=' + v.url + ' normalized=' + normalizedVideo);
+                }
+                return match;
+            });
         }
 
         // ========== Render Functions ==========
