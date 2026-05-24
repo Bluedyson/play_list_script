@@ -1143,6 +1143,7 @@
         let expandTimer = null;
         let collapseTimer = null;
         let openedByClick = false;
+        const pendingThumbFetches = new Set();
 
         // Ensure we have a valid list
         if (lists.length === 0) {
@@ -1225,9 +1226,10 @@
             if (video) {
                 if (video.thumb) {
                     ui.playerBg.style.backgroundImage = `url(${video.thumb})`;
-                    ui.playerBg.style.display = 'block';
+                    ui.playerBg.style.backgroundColor = '';
                 } else {
-                    ui.playerBg.style.display = 'none';
+                    ui.playerBg.style.backgroundImage = '';
+                    ui.playerBg.style.backgroundColor = '#2a2a2a';
                 }
 
                 const titleText = video.title || '未命名';
@@ -1252,7 +1254,8 @@
                     setHTML(btnPlayMain, isVideoPlaying() ? ICONS.pause : ICONS.play);
                 }
             } else {
-                ui.playerBg.style.display = 'none';
+                ui.playerBg.style.backgroundImage = '';
+                ui.playerBg.style.backgroundColor = '#2a2a2a';
                 ui.playerTitle.textContent = '列表为空';
                 ui.playerTitle.classList.remove('pl-player-title-marquee');
                 ui.playerUrl.textContent = '点击下方按钮添加视频';
@@ -1305,14 +1308,14 @@
             ).join(''));
         }
 
-        function renderVideos() {
+        function renderVideos(skipPlayer) {
             const list = getCurrentList();
             const matchedIdx = findCurrentVideoIndex();
             console.log('[play_lister] renderVideos: 列表="' + list.name + '" 视频数=' + list.videos.length + ' 当前匹配索引=' + matchedIdx);
 
             if (list.videos.length === 0) {
                 setHTML(ui.videoList, '<div class="pl-empty">列表为空<br>点击上方「添加到列表」按钮</div>');
-                updatePlayerDisplay();
+                if (!skipPlayer) updatePlayerDisplay();
                 return;
             }
 
@@ -1322,12 +1325,13 @@
                 try {
                     hostname = new URL(v.url).hostname;
                 } catch { hostname = ''; }
+                const src = v.thumbData || v.thumb || '';
                 return `
                     <div class="pl-video-item ${isActive ? 'active' : ''}" data-id="${v.id}" draggable="true" data-index="${i}">
                         <span class="pl-video-index">${i + 1}</span>
                         <span class="pl-playing-icon">▶</span>
                         <div class="pl-drag-handle"><span>⋮</span><span>⋮</span></div>
-                        <img class="pl-video-thumb" src="${v.thumb || ''}" alt="" onerror="this.style.display='none'">
+                        <img class="pl-video-thumb" src="${src}" alt="" onerror="this.style.display='none'">
                         <div class="pl-video-info">
                             <div class="pl-video-title">${v.title || '未命名'}</div>
                             <div class="pl-video-url">${hostname}</div>
@@ -1341,11 +1345,45 @@
             }).join(''));
 
             initDragEvents();
-            updatePlayerDisplay();
-            updateAutoJumpIndicator();
+            if (!skipPlayer) {
+                updatePlayerDisplay();
+                updateAutoJumpIndicator();
+            }
+
+            // 异步拉取缺失的缩略图
+            list.videos.forEach(v => fetchThumbAsBase64(v));
         }
 
         // ========== Video Operations ==========
+        function fetchThumbAsBase64(video) {
+            if (!video.thumb || video.thumbData) return;
+            if (pendingThumbFetches.has(video.id)) return;
+            pendingThumbFetches.add(video.id);
+
+            GM_xmlhttpRequest({
+                method: 'GET',
+                url: video.thumb,
+                responseType: 'blob',
+                onload: function(resp) {
+                    if (resp.status === 200 && resp.response) {
+                        const reader = new FileReader();
+                        reader.onloadend = function() {
+                            video.thumbData = reader.result;
+                            pendingThumbFetches.delete(video.id);
+                            save();
+                            renderVideos();
+                        };
+                        reader.readAsDataURL(resp.response);
+                    } else {
+                        pendingThumbFetches.delete(video.id);
+                    }
+                },
+                onerror: function() {
+                    pendingThumbFetches.delete(video.id);
+                }
+            });
+        }
+
         function addCurrentPage() {
             const list = getCurrentList();
             const info = getVideoInfo();
@@ -1355,15 +1393,17 @@
                 return false;
             }
 
-            list.videos.push({
+            const newVideo = {
                 id: Date.now().toString(),
                 url: info.url,
                 title: info.title,
                 thumb: info.thumb
-            });
+            };
+            list.videos.push(newVideo);
 
             save();
             renderVideos();
+            fetchThumbAsBase64(newVideo);
             notify.toast(`已添加到「${list.name}」`, 'success');
             return true;
         }
@@ -1735,9 +1775,15 @@
 
         ui.listSelect.onchange = (e) => {
             currentListId = e.target.value;
-            currentIndex = 0;
+            const newList = lists.find(l => l.id === currentListId);
+            if (newList) {
+                const matched = newList.videos.findIndex(v => isVideoMatch(location.href, v.url));
+                currentIndex = matched >= 0 ? matched : 0;
+            } else {
+                currentIndex = 0;
+            }
             save();
-            renderVideos();
+            renderVideos(true); // 只切换列表，不更新播放器
         };
 
         const playModeSelect = $('#setting-play-mode');
@@ -1829,7 +1875,11 @@
         };
 
         $('#btn-export').onclick = () => {
-            const data = { lists, currentListId, currentIndex, playMode, settings, version: '2.1' };
+            const exportLists = lists.map(l => ({
+                ...l,
+                videos: l.videos.map(v => { const { thumbData, ...rest } = v; return rest; })
+            }));
+            const data = { lists: exportLists, currentListId, currentIndex, playMode, settings, version: '2.1' };
             const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
