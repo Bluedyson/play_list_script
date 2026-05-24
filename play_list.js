@@ -224,8 +224,8 @@
         /* Quick Add Button - Fixed position, separate from bar */
         #playlist-quick-add {
             position: fixed;
-            right: 6px;
-            top: calc(50% - 70px);
+            right: 5px;
+            top: calc(50% - 80px);
             width: 28px;
             height: 28px;
             background: #FF6B6B;
@@ -235,12 +235,15 @@
             justify-content: center;
             cursor: pointer;
             box-shadow: 0 2px 6px rgba(255,107,107,0.4);
-            font-size: 18px;
             color: white;
-            line-height: 1;
             transition: all 0.2s;
             z-index: 99998;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        #playlist-quick-add svg {
+            display: block;
+            width: 14px;
+            height: 14px;
         }
         #playlist-quick-add:hover {
             background: #FF5252;
@@ -912,7 +915,9 @@
         prev: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>',
         next: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>',
         play: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z"/></svg>',
-        pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>'
+        pause: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>',
+        add: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></svg>',
+        check: '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></svg>'
     };
 
     // ==================== UI Initialization ====================
@@ -923,7 +928,7 @@
             quickAdd = document.createElement('div');
             quickAdd.id = 'playlist-quick-add';
             quickAdd.title = '快捷添加当前视频';
-            quickAdd.textContent = '+';
+            quickAdd.innerHTML = ICONS.add;
             document.body.appendChild(quickAdd);
         }
 
@@ -1299,17 +1304,17 @@
 
             save();
             renderVideos();
-            notify.toast('添加成功', 'success');
+            notify.toast(`已添加到「${list.name}」`, 'success');
             return true;
         }
 
         function quickAddHandler() {
             const success = addCurrentPage();
             if (success) {
-                ui.quickAdd.textContent = '✓';
+                ui.quickAdd.innerHTML = ICONS.check;
                 ui.quickAdd.classList.add('success');
                 setTimeout(() => {
-                    ui.quickAdd.textContent = '+';
+                    ui.quickAdd.innerHTML = ICONS.add;
                     ui.quickAdd.classList.remove('success');
                 }, 1500);
             }
@@ -1635,7 +1640,12 @@
         ui.toggle.onclick = (e) => {
             if (e.target.id === 'autojump-indicator') return;
             if (expanded) {
-                collapse();
+                if (!openedByClick) {
+                    openedByClick = true;
+                    savePanelState();
+                } else {
+                    collapse();
+                }
             } else {
                 expand(true);
             }
@@ -1721,6 +1731,8 @@
             save();
             renderLists();
             renderVideos();
+            openedByClick = true;
+            savePanelState();
             notify.toast('列表创建成功', 'success');
         };
 
@@ -1731,6 +1743,8 @@
             list.name = name.slice(0, 20);
             save();
             renderLists();
+            openedByClick = true;
+            savePanelState();
             notify.toast('重命名成功', 'success');
         };
 
@@ -1747,6 +1761,8 @@
             save();
             renderLists();
             renderVideos();
+            openedByClick = true;
+            savePanelState();
             notify.toast('列表已删除', 'success');
         };
 
