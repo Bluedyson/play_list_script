@@ -358,8 +358,7 @@
             top: 50%;
             transform: translateY(-50%);
             width: 360px;
-            min-height: 480px;
-            max-height: min(680px, calc(100vh - 40px));
+            height: min(680px, calc(100vh - 40px));
             background: #fff;
             border-radius: 12px;
             box-shadow: 0 4px 20px rgba(0,0,0,0.15);
@@ -1752,6 +1751,8 @@
             if (e.target === ui.panel || ui.panel.contains(e.target)) return;
             if (e.target === ui.toggle || ui.toggle.contains(e.target)) return;
             if (e.target === ui.modalOverlay || ui.modalOverlay.contains(e.target)) return;
+            const confirmModal = $('#pl-confirm-modal');
+            if (confirmModal && (e.target === confirmModal || confirmModal.contains(e.target))) return;
             collapse();
         });
 
