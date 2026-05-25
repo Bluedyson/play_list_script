@@ -846,6 +846,11 @@
             transform: scale(0.96);
             transition: transform 0.08s;
         }
+        #btn-autojump.active {
+            background: #fff0f0;
+            color: #FF6B6B;
+            border-color: #FF6B6B;
+        }
 
         /* Modal */
         .pl-modal-overlay {
@@ -1124,6 +1129,7 @@
                 <!-- Footer -->
                 <div class="pl-footer">
                     <button class="pl-icon-btn" id="btn-settings" title="设置">⚙</button>
+                    <button class="pl-footer-btn" id="btn-autojump" title="自动跳转开关"></button>
                     <button class="pl-footer-btn" id="btn-export">导出</button>
                     <button class="pl-footer-btn" id="btn-import">导入</button>
                     <input type="file" id="import-file" accept=".json" style="display:none">
@@ -1149,6 +1155,13 @@
                             <div class="pl-setting-control">
                                 <input type="range" class="pl-slider" id="setting-collapse-delay" min="0" max="2000" step="100">
                                 <div style="font-size: 12px; color: #666; margin-top: 4px;"><span id="collapse-delay-value">500</span>ms</div>
+                            </div>
+                        </div>
+                        <div class="pl-setting-item">
+                            <div class="pl-setting-label">自动跳转</div>
+                            <div class="pl-setting-desc">视频播放结束时自动跳转到歌单下一首</div>
+                            <div class="pl-setting-control">
+                                <div class="pl-toggle" id="setting-auto-jump"></div>
                             </div>
                         </div>
                         <div class="pl-setting-item">
@@ -1274,6 +1287,18 @@
             } else {
                 indicator.className = '';
                 indicator.title = '自动跳转已关闭 (点击开启)';
+            }
+
+            // 同步底部按钮
+            const autojumpBtn = $('#btn-autojump');
+            if (autojumpBtn) {
+                autojumpBtn.className = autoJump ? 'pl-footer-btn active' : 'pl-footer-btn';
+                autojumpBtn.textContent = autoJump ? '开' : '关';
+            }
+            // 同步设置面板开关
+            const settingAutoJump = $('#setting-auto-jump');
+            if (settingAutoJump) {
+                settingAutoJump.className = autoJump ? 'pl-toggle active' : 'pl-toggle';
             }
         }
 
@@ -1795,10 +1820,12 @@
             const autoExpandToggle = $('#setting-auto-expand');
             const collapseDelaySlider = $('#setting-collapse-delay');
             const collapseDelayValue = $('#collapse-delay-value');
+            const autoJumpToggle = $('#setting-auto-jump');
 
             if (autoExpandToggle) autoExpandToggle.className = settings.autoExpand ? 'pl-toggle active' : 'pl-toggle';
             if (collapseDelaySlider) collapseDelaySlider.value = settings.autoCollapseDelay;
             if (collapseDelayValue) collapseDelayValue.textContent = settings.autoCollapseDelay;
+            if (autoJumpToggle) autoJumpToggle.className = autoJump ? 'pl-toggle active' : 'pl-toggle';
 
             ui.settingsPanel.classList.add('show');
         }
@@ -2005,6 +2032,14 @@
         $('#btn-settings').onclick = openSettings;
         $('#btn-settings-back').onclick = closeSettings;
 
+        $('#btn-autojump').onclick = () => {
+            autoJump = !autoJump;
+            storage.setAutoJump(autoJump);
+            updateAutoJumpIndicator();
+            if (autoJump) setupAutoPlay();
+            notify.toast(autoJump ? '自动跳转已开启' : '自动跳转已关闭', 'success');
+        };
+
         $('#setting-auto-expand').onclick = () => {
             settings.autoExpand = !settings.autoExpand;
             $('#setting-auto-expand').className = settings.autoExpand ? 'pl-toggle active' : 'pl-toggle';
@@ -2017,7 +2052,17 @@
             storage.saveSettings(settings);
         };
 
+        $('#setting-auto-jump').onclick = () => {
+            autoJump = !autoJump;
+            storage.setAutoJump(autoJump);
+            updateAutoJumpIndicator();
+            if (autoJump) setupAutoPlay();
+            notify.toast(autoJump ? '自动跳转已开启' : '自动跳转已关闭', 'success');
+        };
+
         // ========== Auto Play ==========
+        let lastAutoJumpTime = 0;
+
         function setupAutoPlay() {
             if (!autoJump) return;
 
@@ -2032,6 +2077,10 @@
         }
 
         function onVideoEnded() {
+            // 防抖：避免直接监听 + document 委托双重触发
+            if (Date.now() - lastAutoJumpTime < 2000) return;
+            lastAutoJumpTime = Date.now();
+
             if (!autoJump) return;
             if (playMode === 'single') {
                 const player = getVideoPlayer();
@@ -2046,6 +2095,15 @@
                 if (currentInList) playNext();
             }
         }
+
+        // document 级 ended 委托，防止播放器替换 video 元素导致监听丢失
+        document.addEventListener('ended', function(e) {
+            if (!autoJump) return;
+            const video = e.target;
+            if (video.tagName !== 'VIDEO') return;
+            if (video.duration < 10) return; // 跳过广告/预览短视频
+            onVideoEnded();
+        }, true);
 
         function tryAutoPlay() {
             const player = getVideoPlayer();
@@ -2135,14 +2193,35 @@
             }
         }, 500);
 
-        // 定期更新播放状态以确保按钮显示正确
+        // 定期更新播放状态 + 视频接近结尾时主动跳转（防止 B 站自动播放接管）
         setInterval(() => {
             const btnPlayMain = $('#btn-play-main');
-            if (!btnPlayMain) return;
-            const actuallyPlaying = isVideoPlaying();
-            const expectedIcon = actuallyPlaying ? ICONS.pause : ICONS.play;
-            if (btnPlayMain.innerHTML !== expectedIcon) {
-                setHTML(btnPlayMain, expectedIcon);
+            if (btnPlayMain) {
+                const actuallyPlaying = isVideoPlaying();
+                const expectedIcon = actuallyPlaying ? ICONS.pause : ICONS.play;
+                if (btnPlayMain.innerHTML !== expectedIcon) {
+                    setHTML(btnPlayMain, expectedIcon);
+                }
+            }
+
+            // 视频接近结尾时主动跳转，在 B 站自动播放倒计时/导航之前接管
+            if (!autoJump || playMode === 'single') return;
+            if (Date.now() - lastAutoJumpTime < 4000) return;
+
+            const player = getVideoPlayer();
+            if (!player || player.type !== 'html5') return;
+            const v = player.player;
+            if (!v || !v.duration || isNaN(v.duration)) return;
+
+            const nearEnd = v.currentTime >= v.duration - 1.5;
+            if (!nearEnd) return;
+
+            const list = getCurrentList();
+            const currentNormalized = normalizeUrl(location.href);
+            const currentInList = list.videos.some(vid => normalizeUrl(vid.url) === currentNormalized);
+            if (currentInList) {
+                lastAutoJumpTime = Date.now();
+                playNext();
             }
         }, 500);
 
