@@ -1822,6 +1822,7 @@
             if (expanded) {
                 if (!openedByClick) {
                     openedByClick = true;
+                    clearTimeout(collapseTimer);
                     savePanelState();
                 } else {
                     collapse();
