@@ -415,7 +415,6 @@
             align-items: center;
             justify-content: center;
             gap: 32px;
-            margin-bottom: 8px;
         }
         .pl-prev-btn, .pl-next-btn {
             width: 38px;
@@ -479,17 +478,11 @@
         }
 
         .pl-player-info {
+            position: absolute;
+            bottom: 24px;
+            left: 12px;
+            right: 12px;
             text-align: center;
-            max-width: 100%;
-        }
-        .pl-player-url {
-            font-size: 10px;
-            color: rgba(255,255,255,0.55);
-            white-space: nowrap;
-            overflow: hidden;
-            text-overflow: ellipsis;
-            max-width: 180px;
-            margin: 0 auto;
         }
         .pl-player-title {
             font-size: 13px;
@@ -499,7 +492,7 @@
             overflow: hidden;
             text-overflow: ellipsis;
             max-width: 280px;
-            margin-top: 3px;
+            margin: 3px auto 0;
         }
         .pl-player-title-marquee {
             animation: pl-marquee 12s linear infinite;
@@ -1006,7 +999,6 @@
                             </button>
                         </div>
                         <div class="pl-player-info">
-                            <div class="pl-player-url" id="player-url"></div>
                             <div class="pl-player-title" id="player-title">点击列表项开始播放</div>
                         </div>
                         <div class="pl-player-count" id="player-count"></div>
@@ -1115,7 +1107,6 @@
             modalOverlay,
             autoJumpIndicator: $('#autojump-indicator'),
             playerTitle: $('#player-title'),
-            playerUrl: $('#player-url'),
             playerCount: $('#player-count'),
             playerBg: $('#player-bg'),
             listSelect: $('#list-select'),
@@ -1241,12 +1232,6 @@
                     ui.playerTitle.textContent = titleText;
                     ui.playerTitle.classList.remove('pl-player-title-marquee');
                 }
-
-                let hostname = '';
-                try {
-                    hostname = new URL(video.url).hostname;
-                } catch {}
-                ui.playerUrl.textContent = hostname;
                 ui.playerCount.textContent = `${currentIndex + 1} / ${list.videos.length}`;
 
                 // 播放按钮图标反映页面实际播放状态
@@ -1258,7 +1243,6 @@
                 ui.playerBg.style.backgroundColor = '#2a2a2a';
                 ui.playerTitle.textContent = '列表为空';
                 ui.playerTitle.classList.remove('pl-player-title-marquee');
-                ui.playerUrl.textContent = '点击下方按钮添加视频';
                 ui.playerCount.textContent = '';
                 if (btnPlayMain) {
                     setHTML(btnPlayMain, ICONS.play);
@@ -1371,7 +1355,7 @@
                             video.thumbData = reader.result;
                             pendingThumbFetches.delete(video.id);
                             save();
-                            renderVideos();
+                            renderVideos(true);
                         };
                         reader.readAsDataURL(resp.response);
                     } else {
