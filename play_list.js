@@ -109,6 +109,12 @@
                     return 'https://www.youtube.com/watch?v=' + videoId;
                 }
             }
+            // Bilibili: keep the p param (分P — different p = different video)
+            if (u.hostname.includes('bilibili.com') && u.pathname.includes('/video/')) {
+                const p = u.searchParams.get('p');
+                const base = u.origin + u.pathname.replace(/\/$/, '');
+                return p ? base + '?p=' + p : base;
+            }
             // Other sites: strip all params and trailing slash — video ID is in the pathname
             return u.origin + u.pathname.replace(/\/$/, '');
         } catch {
