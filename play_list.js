@@ -235,17 +235,19 @@
                     </div>
                 `);
 
+                const cleanup = () => { setTimeout(() => setHTML(modal, ''), 0); };
+
                 $('#pl-confirm-ok', modal).onclick = () => {
-                    setHTML(modal, '');
+                    cleanup();
                     resolve(true);
                 };
                 $('#pl-confirm-cancel', modal).onclick = () => {
-                    setHTML(modal, '');
+                    cleanup();
                     resolve(false);
                 };
                 modal.onclick = (e) => {
                     if (e.target === modal.firstElementChild) {
-                        setHTML(modal, '');
+                        cleanup();
                         resolve(false);
                     }
                 };
