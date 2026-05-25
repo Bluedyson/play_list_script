@@ -179,14 +179,14 @@
                     display: flex;
                     align-items: center;
                     gap: 8px;
-                    animation: pl-toast-in 0.3s ease;
+                    animation: pl-toast-in 0.22s ease;
                     cursor: pointer;
                 ">${type === 'success' ? '✓' : type === 'error' ? '✗' : '⚠'} ${message}</div>
             `);
 
             const hide = () => {
                 if (toast.firstElementChild) {
-                    toast.firstElementChild.style.animation = 'pl-toast-out 0.3s ease';
+                    toast.firstElementChild.style.animation = 'pl-toast-out 0.22s ease';
                     setTimeout(() => setHTML(toast, ''), 300);
                 }
             };
@@ -258,19 +258,40 @@
     // ==================== Styles ====================
     const styles = `
         @keyframes pl-toast-in {
-            from { transform: translateX(100%); opacity: 0; }
-            to { transform: translateX(0); opacity: 1; }
+            0% { transform: translateX(100%) scale(0.9); opacity: 0; }
+            60% { transform: translateX(-4px) scale(1.02); }
+            100% { transform: translateX(0) scale(1); opacity: 1; }
         }
         @keyframes pl-toast-out {
-            from { transform: translateX(0); opacity: 1; }
-            to { transform: translateX(100%); opacity: 0; }
+            from { transform: translateX(0) scale(1); opacity: 1; }
+            to { transform: translateX(100%) scale(0.9); opacity: 0; }
+        }
+        @keyframes pl-panel-in {
+            from { opacity: 0; transform: translateY(-50%) translateX(20px); }
+            to { opacity: 1; transform: translateY(-50%) translateX(0); }
+        }
+        @keyframes pl-settings-in {
+            from { opacity: 0; transform: translateX(16px); }
+            to { opacity: 1; transform: translateX(0); }
+        }
+        @keyframes pl-modal-in {
+            from { opacity: 0; }
+            to { opacity: 1; }
+        }
+        @keyframes pl-modal-pop {
+            from { opacity: 0; transform: scale(0.92); }
+            to { opacity: 1; transform: scale(1); }
+        }
+        @keyframes pl-pulse {
+            0%, 100% { box-shadow: 0 0 4px rgba(255,107,107,0.6); }
+            50% { box-shadow: 0 0 10px rgba(255,107,107,0.9); }
         }
 
         /* Quick Add Button - Fixed position, separate from bar */
         #playlist-quick-add {
             position: fixed;
             right: 5px;
-            top: calc(50% - 80px);
+            top: calc(60% - 80px);
             width: 28px;
             height: 28px;
             background: #FF6B6B;
@@ -281,7 +302,7 @@
             cursor: pointer;
             box-shadow: 0 2px 6px rgba(255,107,107,0.4);
             color: white;
-            transition: all 0.2s;
+            transition: all 0.15s;
             z-index: 99998;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         }
@@ -297,13 +318,23 @@
         }
         #playlist-quick-add.success {
             background: #4CAF50;
+            animation: pl-qadd-pop 0.28s cubic-bezier(0.22, 0.61, 0.36, 1);
+        }
+        #playlist-quick-add:active {
+            transform: scale(0.9);
+            transition: transform 0.08s;
+        }
+        @keyframes pl-qadd-pop {
+            0% { transform: scale(1); }
+            40% { transform: scale(1.2); }
+            100% { transform: scale(1); }
         }
 
         /* Toggle Button - Fixed position */
         #playlist-toggle {
             position: fixed;
             right: 0;
-            top: 50%;
+            top: 60%;
             transform: translateY(-50%);
             width: 40px;
             height: 100px;
@@ -317,7 +348,7 @@
             font-size: 20px;
             color: #222;
             z-index: 99997;
-            transition: all 0.2s;
+            transition: all 0.15s;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
         }
         #playlist-toggle:hover {
@@ -337,13 +368,14 @@
             height: 8px;
             border-radius: 50%;
             background: #999;
-            transition: all 0.2s;
+            transition: all 0.15s;
             z-index: 2;
             cursor: pointer;
         }
         #autojump-indicator.active {
             background: #FF6B6B;
             box-shadow: 0 0 8px rgba(255,107,107,0.6);
+            animation: pl-pulse 1.6s ease-in-out infinite;
         }
         #autojump-indicator.disabled {
             background: #999;
@@ -372,6 +404,7 @@
         }
         #playlist-panel.expanded {
             display: flex;
+            animation: pl-panel-in 0.22s cubic-bezier(0.22, 0.61, 0.36, 1);
         }
 
         @media (max-height: 480px) {
@@ -396,6 +429,7 @@
             background-position: center;
             filter: blur(12px) brightness(0.45);
             z-index: 0;
+            transition: background-image 0.4s ease;
         }
         .pl-player-overlay {
             position: relative;
@@ -428,7 +462,7 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            transition: all 0.2s;
+            transition: all 0.15s;
             padding: 0;
         }
         .pl-prev-btn:hover:not(:disabled),
@@ -440,6 +474,11 @@
         .pl-next-btn:disabled {
             opacity: 0.25;
             cursor: not-allowed;
+        }
+        .pl-prev-btn:active:not(:disabled),
+        .pl-next-btn:active:not(:disabled) {
+            transform: scale(0.9);
+            transition: transform 0.08s;
         }
         .pl-prev-btn svg,
         .pl-next-btn svg {
@@ -458,7 +497,7 @@
             display: flex;
             align-items: center;
             justify-content: center;
-            transition: all 0.2s;
+            transition: all 0.15s;
             box-shadow: 0 3px 12px rgba(255,107,107,0.45);
             padding: 0;
         }
@@ -471,6 +510,10 @@
             background: #666;
             opacity: 0.5;
             cursor: not-allowed;
+        }
+        .pl-main-play:active:not(:disabled) {
+            transform: scale(0.94);
+            transition: transform 0.08s;
         }
         .pl-main-play svg {
             display: block;
@@ -496,7 +539,7 @@
             margin: 3px auto 0;
         }
         .pl-player-title-marquee {
-            animation: pl-marquee 12s linear infinite;
+            animation: pl-marquee 9s linear infinite;
         }
         @keyframes pl-marquee {
             0%, 20% { transform: translateX(0);
@@ -567,6 +610,10 @@
             background: #f0f0f0;
             border-color: #ccc;
         }
+        .pl-icon-btn:active {
+            transform: scale(0.94);
+            transition: transform 0.08s;
+        }
 
         /* Add Button */
         .pl-add-section {
@@ -584,7 +631,7 @@
             font-size: 13px;
             font-weight: 500;
             cursor: pointer;
-            transition: all 0.2s;
+            transition: all 0.15s;
             display: flex;
             align-items: center;
             justify-content: center;
@@ -603,6 +650,10 @@
             color: #fff;
             border-style: solid;
         }
+        .pl-add-btn:active {
+            transform: scale(0.97);
+            transition: transform 0.08s;
+        }
 
         /* Video List */
         .pl-content {
@@ -610,6 +661,7 @@
             overflow-y: auto;
             padding: 8px;
             min-height: 0;
+            scroll-behavior: smooth;
         }
         .pl-video-item {
             display: flex;
@@ -622,7 +674,7 @@
             height: 56px;
             box-sizing: border-box;
             margin-bottom: 4px;
-            transition: background 0.15s;
+            transition: background 0.12s;
         }
         .pl-video-item:hover {
             background: #f7f7f7;
@@ -690,6 +742,7 @@
             object-fit: cover;
             background: #eee;
             flex-shrink: 0;
+            transition: opacity 0.15s;
         }
         .pl-video-info {
             flex: 1;
@@ -703,6 +756,7 @@
             overflow: hidden;
             text-overflow: ellipsis;
             margin-bottom: 2px;
+            transition: color 0.15s, font-weight 0.15s;
         }
         .pl-video-item.active .pl-video-title {
             font-weight: 500;
@@ -720,7 +774,7 @@
             display: flex;
             gap: 4px;
             opacity: 0;
-            transition: opacity 0.2s;
+            transition: opacity 0.15s;
         }
         .pl-video-item:hover .pl-actions {
             opacity: 1;
@@ -744,6 +798,10 @@
         .pl-action-btn.delete:hover {
             background: #FF6B6B;
             color: white;
+        }
+        .pl-action-btn:active {
+            transform: scale(0.92);
+            transition: transform 0.08s;
         }
 
         .pl-empty {
@@ -784,6 +842,10 @@
             background: #f0f0f0;
             border-color: #ccc;
         }
+        .pl-footer-btn:active {
+            transform: scale(0.96);
+            transition: transform 0.08s;
+        }
 
         /* Modal */
         .pl-modal-overlay {
@@ -800,6 +862,10 @@
         }
         .pl-modal-overlay.show {
             display: flex;
+            animation: pl-modal-in 0.15s ease-out;
+        }
+        .pl-modal-overlay.show .pl-modal {
+            animation: pl-modal-pop 0.2s cubic-bezier(0.22, 0.61, 0.36, 1);
         }
         .pl-modal {
             background: #fff;
@@ -839,7 +905,7 @@
             border-radius: 8px;
             cursor: pointer;
             font-size: 14px;
-            transition: all 0.2s;
+            transition: all 0.15s;
         }
         .pl-modal-btn.cancel {
             background: #f0f0f0;
@@ -854,6 +920,10 @@
         }
         .pl-modal-btn.confirm:hover {
             background: #FF5252;
+        }
+        .pl-modal-btn:active {
+            transform: scale(0.95);
+            transition: transform 0.08s;
         }
 
         /* Settings Panel */
@@ -872,6 +942,7 @@
         }
         .pl-settings-panel.show {
             display: flex;
+            animation: pl-settings-in 0.2s cubic-bezier(0.22, 0.61, 0.36, 1);
         }
         .pl-settings-header {
             display: flex;
@@ -892,6 +963,14 @@
             align-items: center;
             justify-content: center;
             font-size: 14px;
+            transition: background 0.12s;
+        }
+        .pl-settings-back:hover {
+            background: #e8e8e8;
+        }
+        .pl-settings-back:active {
+            transform: scale(0.92);
+            transition: transform 0.08s;
         }
         .pl-settings-title {
             font-size: 16px;
@@ -901,6 +980,7 @@
         .pl-settings-content {
             flex: 1;
             overflow-y: auto;
+            scroll-behavior: smooth;
         }
         .pl-setting-item {
             padding: 16px 0;
@@ -926,7 +1006,7 @@
             border-radius: 12px;
             position: relative;
             cursor: pointer;
-            transition: background 0.2s;
+            transition: background 0.15s;
         }
         .pl-toggle.active {
             background: #FF6B6B;
@@ -940,10 +1020,25 @@
             border-radius: 50%;
             top: 2px;
             left: 2px;
-            transition: transform 0.2s;
+            transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
         }
         .pl-toggle.active::after {
             transform: translateX(20px);
+        }
+
+        /* Scrollbar */
+        .pl-content::-webkit-scrollbar,
+        .pl-settings-content::-webkit-scrollbar {
+            width: 5px;
+        }
+        .pl-content::-webkit-scrollbar-thumb,
+        .pl-settings-content::-webkit-scrollbar-thumb {
+            background: #d0d0d0;
+            border-radius: 3px;
+        }
+        .pl-content::-webkit-scrollbar-thumb:hover,
+        .pl-settings-content::-webkit-scrollbar-thumb:hover {
+            background: #b0b0b0;
         }
     `;
 
