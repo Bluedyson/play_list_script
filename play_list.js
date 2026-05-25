@@ -1407,7 +1407,7 @@
                 } catch { hostname = ''; }
                 const src = v.thumbData || v.thumb || '';
                 return `
-                    <div class="pl-video-item ${isActive ? 'active' : ''}" data-id="${v.id}" draggable="true" data-index="${i}">
+                    <div class="pl-video-item ${isActive ? 'active' : ''}" data-id="${v.id}" draggable="true" data-index="${i}" title="${(v.title || '未命名').replace(/"/g, '&quot;')}">
                         <span class="pl-video-index">${i + 1}</span>
                         <span class="pl-playing-icon">▶</span>
                         <div class="pl-drag-handle"><span>⋮</span><span>⋮</span></div>
