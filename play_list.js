@@ -2144,6 +2144,48 @@
                 setHTML(btnPlayMain, expectedIcon);
             }
         }, 500);
+
+        // 页面切回时同步 storage，保持多标签页数据一致
+        document.addEventListener('visibilitychange', () => {
+            if (document.hidden) return;
+
+            const freshLists = storage.getLists();
+            const freshListId = storage.currentListId();
+            const freshIndex = storage.currentIndex();
+            const freshMode = storage.playMode();
+            const freshAutoJump = storage.autoJump();
+
+            const listsChanged = JSON.stringify(freshLists) !== JSON.stringify(lists);
+            const listIdChanged = freshListId !== currentListId;
+            const indexChanged = freshIndex !== currentIndex;
+            const modeChanged = freshMode !== playMode;
+
+            if (listsChanged || listIdChanged || indexChanged || modeChanged) {
+                lists = freshLists;
+                if (lists.length === 0) {
+                    lists = [{ id: 'default', name: '默认列表', videos: [] }];
+                    currentListId = 'default';
+                } else if (listIdChanged) {
+                    currentListId = freshListId;
+                }
+                currentIndex = indexChanged ? freshIndex : currentIndex;
+                playMode = modeChanged ? freshMode : playMode;
+
+                if (freshAutoJump !== autoJump) {
+                    autoJump = freshAutoJump;
+                }
+
+                renderLists();
+                // 切回时以 storage 的 index 为准，但仍尝试匹配当前页面
+                const list = getCurrentList();
+                const matched = list.videos.findIndex(v => isVideoMatch(location.href, v.url));
+                if (matched >= 0) currentIndex = matched;
+                else if (currentIndex >= list.videos.length) currentIndex = Math.max(0, list.videos.length - 1);
+
+                renderVideos();
+                updateAutoJumpIndicator();
+            }
+        });
     }
 
     // ========== Initialization Entry Point ==========
