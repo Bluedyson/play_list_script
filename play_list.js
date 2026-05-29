@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         play_lister
 // @namespace    http://tampermonkey.net/
-// @version      2026-05-24-v2.1
+// @version      2026-05-28-v2.2
 // @description  视频网站播放列表管理脚本，音乐播放器范式v2.1
 // @author       You
 // @match        https://www.bilibili.com/*
@@ -65,6 +65,19 @@
         setAutoJump: (enabled) => storage.set('autoJump', enabled),
         getSettings: () => storage.get('settings', { autoExpand: true, autoCollapseDelay: 500, themeColor: '#FF6B6B' }),
         saveSettings: (settings) => storage.set('settings', settings),
+        // GitHub Sync
+        ghEnabled: () => storage.get('ghEnabled', false),
+        setGhEnabled: (v) => storage.set('ghEnabled', v),
+        ghToken: () => storage.get('ghToken', ''),
+        setGhToken: (v) => storage.set('ghToken', v),
+        ghRepoUrl: () => storage.get('ghRepoUrl', ''),
+        setGhRepoUrl: (v) => storage.set('ghRepoUrl', v),
+        ghSyncInterval: () => storage.get('ghSyncInterval', 60),
+        setGhSyncInterval: (v) => storage.set('ghSyncInterval', v),
+        ghLastSha: () => storage.get('ghLastSha', ''),
+        setGhLastSha: (v) => storage.set('ghLastSha', v),
+        ghLastSyncTime: () => storage.get('ghLastSyncTime', 0),
+        setGhLastSyncTime: (v) => storage.set('ghLastSyncTime', v),
     };
 
     const MODES = {
@@ -152,6 +165,12 @@
             return buildYouTubeUrl(url);
         }
         return url;
+    }
+
+    function parseRepoUrl(url) {
+        const m = url.match(/github\.com\/([^/]+)\/([^/\s.]+?)(?:\.git)?$/);
+        if (!m) return null;
+        return { owner: m[1], repo: m[2] };
     }
 
     // ==================== Notification System ====================
@@ -261,6 +280,289 @@
         }
     };
 
+    // ==================== GitHub API ====================
+    const githubApi = {
+        request(method, url, token, body) {
+            return new Promise((resolve, reject) => {
+                const headers = {
+                    'Authorization': 'Bearer ' + token,
+                    'Accept': 'application/vnd.github.v3+json'
+                };
+                if (body) {
+                    headers['Content-Type'] = 'application/json';
+                }
+                GM_xmlhttpRequest({
+                    method: method,
+                    url: url,
+                    headers: headers,
+                    data: body ? JSON.stringify(body) : undefined,
+                    onload: function(resp) {
+                        if (resp.status >= 200 && resp.status < 300) {
+                            resolve(JSON.parse(resp.responseText));
+                        } else {
+                            reject({ status: resp.status, body: resp.responseText });
+                        }
+                    },
+                    onerror: function(err) { reject(err); },
+                    ontimeout: function() { reject(new Error('timeout')); }
+                });
+            });
+        },
+
+        fetchFile(owner, repo, token) {
+            const url = 'https://api.github.com/repos/' + owner + '/' + repo + '/contents/playlists.json';
+            return githubApi.request('GET', url, token).then(resp => ({
+                sha: resp.sha,
+                data: JSON.parse(decodeURIComponent(escape(atob(resp.content))))
+            })).catch(err => {
+                if (err.status === 404) return null;
+                throw err;
+            });
+        },
+
+        pushFile(owner, repo, token, data, sha) {
+            const url = 'https://api.github.com/repos/' + owner + '/' + repo + '/contents/playlists.json';
+            const body = {
+                message: 'sync: update playlists',
+                content: btoa(unescape(encodeURIComponent(JSON.stringify(data, null, 2))))
+            };
+            if (sha) body.sha = sha;
+            return githubApi.request('PUT', url, token, body).then(resp => ({
+                sha: resp.content.sha
+            }));
+        }
+    };
+
+    // ==================== GitHub Sync Manager ====================
+    const githubSync = {
+        enabled: false,
+        token: '',
+        repoUrl: '',
+        owner: '',
+        repo: '',
+        syncInterval: 60,
+        lastRemoteSha: '',
+        lastSyncTime: 0,
+        pushTimer: null,
+        intervalId: null,
+        _onDataChanged: null,
+        _lastFetchedData: null,
+        _suppressPush: false,
+
+        configure(opts) {
+            this.enabled = !!opts.enabled;
+            this.token = opts.token || '';
+            this.repoUrl = opts.repoUrl || '';
+            this.syncInterval = opts.syncInterval || 60;
+            this.lastRemoteSha = opts.lastSha || '';
+            this.lastSyncTime = opts.lastSyncTime || 0;
+
+            if (this.repoUrl) {
+                const parsed = parseRepoUrl(this.repoUrl);
+                if (parsed) {
+                    this.owner = parsed.owner;
+                    this.repo = parsed.repo;
+                }
+            }
+        },
+
+        isConfigured() {
+            return this.enabled && this.token && this.owner && this.repo;
+        },
+
+        getStatus() {
+            return {
+                enabled: this.enabled,
+                lastSyncTime: this.lastSyncTime,
+                lastSha: this.lastRemoteSha
+            };
+        },
+
+        formatTime(ts) {
+            if (!ts) return '从未同步';
+            const d = new Date(ts);
+            const pad = (n) => (n < 10 ? '0' : '') + n;
+            return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()) +
+                ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+        },
+
+        // 构建上传用的数据（去掉 thumbData）
+        buildSyncData(lists, currentListId, currentIndex, playMode, autoJump, settings) {
+            const strippedLists = lists.map(function(l) {
+                return {
+                    id: l.id,
+                    name: l.name,
+                    videos: l.videos.map(function(v) {
+                        return { id: v.id, url: v.url, title: v.title, thumb: v.thumb || '' };
+                    })
+                };
+            });
+            return {
+                version: 1,
+                updatedAt: new Date().toISOString(),
+                lists: strippedLists,
+                currentListId: currentListId,
+                currentIndex: currentIndex,
+                playMode: playMode,
+                autoJump: autoJump,
+                settings: settings
+            };
+        },
+
+        // 供外部设置数据变更回调
+        onDataChanged(fn) { this._onDataChanged = fn; },
+
+        // 拉取远程 → 远程优先覆盖本地
+        fetchRemote: function() {
+            var self = this;
+            if (!self.isConfigured()) return Promise.resolve(null);
+            return githubApi.fetchFile(self.owner, self.repo, self.token).then(function(result) {
+                if (!result) return null; // 远程无文件
+                self.lastRemoteSha = result.sha;
+                self.lastSyncTime = Date.now();
+                self._lastFetchedData = result.data;
+                storage.setGhLastSha(self.lastRemoteSha);
+                storage.setGhLastSyncTime(self.lastSyncTime);
+                return result.data;
+            }).catch(function(err) {
+                console.error('[play_lister] fetchRemote 失败:', err);
+                return null;
+            });
+        },
+
+        // 强制拉取（设置页按钮触发）
+        forcePull: function() {
+            var self = this;
+            if (!self.isConfigured()) {
+                notify.toast('请先配置 GitHub 同步', 'warning');
+                return Promise.resolve();
+            }
+            return self.fetchRemote().then(function(data) {
+                if (data && self._onDataChanged) {
+                    self._onDataChanged(data);
+                    notify.toast('已从 GitHub 拉取最新数据', 'success');
+                } else if (!data) {
+                    // 远程无文件，推本地上去
+                    notify.toast('远程仓库无数据，请先本地修改触发推送', 'warning');
+                }
+            });
+        },
+
+        // 推送本地到远程
+        pushLocal: function(lists, currentListId, currentIndex, playMode, autoJump, settings) {
+            var self = this;
+            if (!self.isConfigured()) return Promise.resolve();
+            var syncData = self.buildSyncData(lists, currentListId, currentIndex, playMode, autoJump, settings);
+            // 先 GET 最新 sha
+            return githubApi.fetchFile(self.owner, self.repo, self.token).then(function(remote) {
+                var remoteSha = remote ? remote.sha : null;
+                // 如果远程存在，对比内容是否相同
+                if (remote && JSON.stringify(remote.data) === JSON.stringify(syncData)) {
+                    return; // 内容相同，跳过
+                }
+                return githubApi.pushFile(self.owner, self.repo, self.token, syncData, remoteSha).then(function(result) {
+                    self.lastRemoteSha = result.sha;
+                    self.lastSyncTime = Date.now();
+                    self._lastFetchedData = syncData;
+                    storage.setGhLastSha(self.lastRemoteSha);
+                    storage.setGhLastSyncTime(self.lastSyncTime);
+                });
+            }).catch(function(err) {
+                if (err.status === 409) {
+                    // 冲突：远程优先，拉取覆盖本地
+                    console.log('[play_lister] push 409 conflict, pulling remote');
+                    return self.fetchRemote().then(function(data) {
+                        if (data && self._onDataChanged) {
+                            self._onDataChanged(data);
+                        }
+                    });
+                }
+                console.error('[play_lister] pushLocal 失败:', err);
+            });
+        },
+
+        schedulePush: function(lists, currentListId, currentIndex, playMode, autoJump, settings) {
+            var self = this;
+            if (!self.isConfigured() || self._suppressPush) return;
+            clearTimeout(self.pushTimer);
+            self.pushTimer = setTimeout(function() {
+                self.pushLocal(lists, currentListId, currentIndex, playMode, autoJump, settings);
+            }, 2000);
+        },
+
+        startPeriodicSync: function() {
+            var self = this;
+            self.stopPeriodicSync();
+            if (!self.isConfigured()) return;
+            self.intervalId = setInterval(function() {
+                self.fetchRemote().then(function(data) {
+                    if (data && self._onDataChanged &&
+                        JSON.stringify(data) !== JSON.stringify(self._lastFetchedData)) {
+                        self._lastFetchedData = data;
+                        self._onDataChanged(data);
+                    }
+                });
+            }, self.syncInterval * 1000);
+        },
+
+        stopPeriodicSync: function() {
+            if (this.intervalId) {
+                clearInterval(this.intervalId);
+                this.intervalId = null;
+            }
+        },
+
+        setSyncInterval: function(seconds) {
+            this.syncInterval = seconds;
+            storage.setGhSyncInterval(seconds);
+            if (this.isConfigured() && this.enabled) {
+                this.startPeriodicSync();
+            }
+        },
+
+        // 完整初始化
+        init: function(lists, currentListId, currentIndex, playMode, autoJump, settings) {
+            var self = this;
+            self.configure({
+                enabled: storage.ghEnabled(),
+                token: storage.ghToken(),
+                repoUrl: storage.ghRepoUrl(),
+                syncInterval: storage.ghSyncInterval(),
+                lastSha: storage.ghLastSha(),
+                lastSyncTime: storage.ghLastSyncTime()
+            });
+
+            if (!self.isConfigured()) return;
+
+            // 跨标签共享限流：距上次同步不足 syncInterval 秒则跳过
+            var now = Date.now();
+            var lastSync = storage.ghLastSyncTime();
+            var minGap = self.syncInterval * 1000;
+            if (lastSync && (now - lastSync) < minGap) {
+                console.log('[play_lister] 距上次同步 ' + Math.round((now - lastSync) / 1000) + 's，跳过拉取');
+                self.startPeriodicSync();
+                return;
+            }
+
+            // 启动时拉取远程
+            self.fetchRemote().then(function(data) {
+                if (data && self._onDataChanged) {
+                    // 对比本地和远程
+                    var localData = self.buildSyncData(lists, currentListId, currentIndex, playMode, autoJump, settings);
+                    if (JSON.stringify(data) !== JSON.stringify(localData)) {
+                        console.log('[play_lister] 远程数据与本地不同，远程覆盖本地');
+                        self._onDataChanged(data);
+                    }
+                } else if (!data) {
+                    // 远程无文件，推本地
+                    console.log('[play_lister] 远程无文件，推送本地数据');
+                    self.pushLocal(lists, currentListId, currentIndex, playMode, autoJump, settings);
+                }
+                self.startPeriodicSync();
+            });
+        }
+    };
+
     // ==================== Styles ====================
     const styles = `
         @keyframes pl-toast-in {
@@ -297,7 +599,7 @@
         #playlist-quick-add {
             position: fixed;
             right: 5px;
-            top: calc(60% - 80px);
+            top: calc(70% - 80px);
             width: 28px;
             height: 28px;
             background: #FF6B6B;
@@ -340,7 +642,7 @@
         #playlist-toggle {
             position: fixed;
             right: 0;
-            top: 60%;
+            top: 70%;
             transform: translateY(-50%);
             width: 40px;
             height: 100px;
@@ -1051,6 +1353,106 @@
         .pl-settings-content::-webkit-scrollbar-thumb:hover {
             background: #b0b0b0;
         }
+
+        /* GitHub Sync */
+        .pl-gh-section {
+            border-top: 1px solid #e5e5e5;
+            margin-top: 8px;
+            padding-top: 12px;
+        }
+        .pl-gh-section-title {
+            font-size: 14px;
+            font-weight: 600;
+            color: #222;
+            margin-bottom: 12px;
+        }
+        .pl-gh-status {
+            background: #f7f7f7;
+            border-radius: 8px;
+            padding: 10px 12px;
+            margin-bottom: 12px;
+            font-size: 12px;
+            color: #666;
+            line-height: 1.7;
+        }
+        .pl-gh-status span {
+            color: #333;
+            font-family: monospace;
+            font-size: 11px;
+            word-break: break-all;
+        }
+        .pl-gh-input {
+            width: 100%;
+            padding: 8px 10px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 12px;
+            box-sizing: border-box;
+            outline: none;
+            margin-bottom: 10px;
+            font-family: monospace;
+        }
+        .pl-gh-input:focus {
+            border-color: #FF6B6B;
+        }
+        .pl-gh-row {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .pl-gh-btn {
+            flex: 1;
+            padding: 8px;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            background: #fff;
+            cursor: pointer;
+            font-size: 12px;
+            color: #555;
+            text-align: center;
+            transition: all 0.15s;
+        }
+        .pl-gh-btn:hover {
+            background: #f0f0f0;
+            border-color: #ccc;
+        }
+        .pl-gh-btn.primary {
+            background: #FF6B6B;
+            color: #fff;
+            border-color: #FF6B6B;
+        }
+        .pl-gh-btn.primary:hover {
+            background: #FF5252;
+        }
+        .pl-gh-btn:active {
+            transform: scale(0.96);
+            transition: transform 0.08s;
+        }
+        .pl-gh-slider-row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .pl-gh-slider-row input[type="range"] {
+            flex: 1;
+        }
+        .pl-gh-slider-value {
+            font-size: 12px;
+            color: #666;
+            min-width: 40px;
+            text-align: right;
+        }
+        .pl-gh-toggle-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            margin-top: 12px;
+        }
+        .pl-gh-toggle-label {
+            font-size: 13px;
+            color: #333;
+        }
     `;
 
     // ==================== SVG Icons ====================
@@ -1182,6 +1584,30 @@
                                 </select>
                             </div>
                         </div>
+
+                        <!-- GitHub Sync -->
+                        <div class="pl-gh-section">
+                            <div class="pl-gh-section-title">GitHub 同步</div>
+                            <input type="text" class="pl-gh-input" id="gh-repo-url" placeholder="仓库 URL, 如 https://github.com/user/repo.git">
+                            <input type="password" class="pl-gh-input" id="gh-token" placeholder="GitHub Personal Access Token">
+                            <div class="pl-gh-slider-row">
+                                <span style="font-size:12px;color:#666;">同步间隔</span>
+                                <input type="range" id="gh-sync-interval" min="30" max="600" step="10">
+                                <span class="pl-gh-slider-value" id="gh-interval-value">60s</span>
+                            </div>
+                            <div class="pl-gh-status" id="gh-status">
+                                SHA: <span id="gh-sha-display">—</span><br>
+                                上次同步: <span id="gh-time-display">从未同步</span>
+                            </div>
+                            <div class="pl-gh-row">
+                                <button class="pl-gh-btn" id="gh-test-connection">测试连接</button>
+                                <button class="pl-gh-btn primary" id="gh-force-pull">强制拉取</button>
+                            </div>
+                            <div class="pl-gh-toggle-row">
+                                <span class="pl-gh-toggle-label">启用 GitHub 同步</span>
+                                <div class="pl-toggle" id="gh-enabled-toggle"></div>
+                            </div>
+                        </div>
                     </div>
                 </div>
             `);
@@ -1268,6 +1694,9 @@
             storage.setPlayMode(playMode);
             storage.saveSettings(settings);
             storage.setAutoJump(autoJump);
+            if (githubSync.enabled) {
+                githubSync.schedulePush(lists, currentListId, currentIndex, playMode, autoJump, settings);
+            }
         }
 
         function savePanelState() {
@@ -2066,6 +2495,226 @@
             notify.toast(autoJump ? '自动跳转已开启' : '自动跳转已关闭', 'success');
         };
 
+        // ========== GitHub Sync UI ==========
+        function initGhSettings() {
+            const repoUrlInput = $('#gh-repo-url');
+            const tokenInput = $('#gh-token');
+            const intervalSlider = $('#gh-sync-interval');
+            const intervalValue = $('#gh-interval-value');
+            const enabledToggle = $('#gh-enabled-toggle');
+
+            if (repoUrlInput) repoUrlInput.value = storage.ghRepoUrl();
+            if (tokenInput) tokenInput.value = storage.ghToken();
+            if (intervalSlider) {
+                intervalSlider.value = storage.ghSyncInterval();
+                if (intervalValue) intervalValue.textContent = storage.ghSyncInterval() + 's';
+            }
+            if (enabledToggle) {
+                enabledToggle.className = storage.ghEnabled() ? 'pl-toggle active' : 'pl-toggle';
+            }
+            updateGhStatus();
+        }
+
+        function updateGhStatus() {
+            const shaDisplay = $('#gh-sha-display');
+            const timeDisplay = $('#gh-time-display');
+            if (shaDisplay) {
+                const sha = storage.ghLastSha();
+                shaDisplay.textContent = sha ? sha.substring(0, 8) : '—';
+            }
+            if (timeDisplay) {
+                timeDisplay.textContent = githubSync.formatTime(storage.ghLastSyncTime());
+            }
+        }
+
+        function applyRemoteData(data) {
+            if (!data || !data.lists) return;
+            githubSync._suppressPush = true;
+            try {
+                lists = data.lists;
+                currentListId = data.currentListId || lists[0]?.id || 'default';
+                currentIndex = data.currentIndex || 0;
+                playMode = data.playMode || 'sequence';
+                if (typeof data.autoJump === 'boolean') autoJump = data.autoJump;
+                if (data.settings) {
+                    settings.autoExpand = data.settings.autoExpand !== undefined ? data.settings.autoExpand : settings.autoExpand;
+                    settings.autoCollapseDelay = data.settings.autoCollapseDelay || settings.autoCollapseDelay;
+                    settings.themeColor = data.settings.themeColor || settings.themeColor;
+                }
+                // 确保至少有一个列表
+                if (lists.length === 0) {
+                    lists = [{ id: 'default', name: '默认列表', videos: [] }];
+                    currentListId = 'default';
+                }
+                // 确保索引不越界
+                const curList = lists.find(l => l.id === currentListId);
+                if (curList && currentIndex >= curList.videos.length) {
+                    currentIndex = Math.max(0, curList.videos.length - 1);
+                }
+                if (!curList) {
+                    currentListId = lists[0].id;
+                    currentIndex = 0;
+                }
+                save();
+            } finally {
+                githubSync._suppressPush = false;
+            }
+            renderLists();
+            renderVideos();
+            updateAutoJumpIndicator();
+            updateGhStatus();
+            const modeSelect = $('#setting-play-mode');
+            if (modeSelect) modeSelect.value = playMode;
+        }
+
+        // 设置 githubSync 数据变更回调
+        githubSync.onDataChanged(applyRemoteData);
+
+        // GitHub UI 事件绑定
+        const ghRepoUrlInput = $('#gh-repo-url');
+        const ghTokenInput = $('#gh-token');
+        const ghIntervalSlider = $('#gh-sync-interval');
+        const ghIntervalValue = $('#gh-interval-value');
+        const ghEnabledToggle = $('#gh-enabled-toggle');
+
+        if (ghRepoUrlInput) {
+            ghRepoUrlInput.onchange = function() {
+                storage.setGhRepoUrl(this.value.trim());
+                githubSync.configure({
+                    enabled: storage.ghEnabled(),
+                    token: storage.ghToken(),
+                    repoUrl: this.value.trim(),
+                    syncInterval: storage.ghSyncInterval(),
+                    lastSha: storage.ghLastSha(),
+                    lastSyncTime: storage.ghLastSyncTime()
+                });
+            };
+        }
+
+        if (ghTokenInput) {
+            ghTokenInput.onchange = function() {
+                storage.setGhToken(this.value.trim());
+                githubSync.configure({
+                    enabled: storage.ghEnabled(),
+                    token: this.value.trim(),
+                    repoUrl: storage.ghRepoUrl(),
+                    syncInterval: storage.ghSyncInterval(),
+                    lastSha: storage.ghLastSha(),
+                    lastSyncTime: storage.ghLastSyncTime()
+                });
+            };
+        }
+
+        if (ghIntervalSlider) {
+            ghIntervalSlider.oninput = function() {
+                const val = parseInt(this.value, 10);
+                if (ghIntervalValue) ghIntervalValue.textContent = val + 's';
+                githubSync.setSyncInterval(val);
+            };
+        }
+
+        if (ghEnabledToggle) {
+            ghEnabledToggle.onclick = function() {
+                const wasEnabled = storage.ghEnabled();
+                const nowEnabled = !wasEnabled;
+                storage.setGhEnabled(nowEnabled);
+                this.className = nowEnabled ? 'pl-toggle active' : 'pl-toggle';
+
+                githubSync.configure({
+                    enabled: nowEnabled,
+                    token: storage.ghToken(),
+                    repoUrl: storage.ghRepoUrl(),
+                    syncInterval: storage.ghSyncInterval(),
+                    lastSha: storage.ghLastSha(),
+                    lastSyncTime: storage.ghLastSyncTime()
+                });
+
+                if (nowEnabled) {
+                    if (!githubSync.isConfigured()) {
+                        notify.toast('请先填写仓库 URL 和 Token', 'warning');
+                        storage.setGhEnabled(false);
+                        this.className = 'pl-toggle';
+                        githubSync.enabled = false;
+                        return;
+                    }
+                    // 拉取远程并启动定时同步
+                    githubSync.fetchRemote().then(function(data) {
+                        if (data) {
+                            applyRemoteData(data);
+                            notify.toast('已连接 GitHub 同步', 'success');
+                        } else {
+                            // 远程无数据，推送本地
+                            githubSync.pushLocal(lists, currentListId, currentIndex, playMode, autoJump, settings);
+                            notify.toast('已启用 GitHub 同步（远程为空，已推送本地数据）', 'success');
+                        }
+                        githubSync.startPeriodicSync();
+                    });
+                } else {
+                    githubSync.stopPeriodicSync();
+                    notify.toast('已停用 GitHub 同步', 'success');
+                }
+            };
+        }
+
+        $('#gh-test-connection').onclick = function() {
+            const token = (ghTokenInput && ghTokenInput.value.trim()) || storage.ghToken();
+            const repoUrl = (ghRepoUrlInput && ghRepoUrlInput.value.trim()) || storage.ghRepoUrl();
+            if (!token || !repoUrl) {
+                notify.toast('请先填写仓库 URL 和 Token', 'warning');
+                return;
+            }
+            const parsed = parseRepoUrl(repoUrl);
+            if (!parsed) {
+                notify.toast('无效的仓库 URL', 'error');
+                return;
+            }
+            githubApi.fetchFile(parsed.owner, parsed.repo, token).then(function() {
+                notify.toast('连接成功', 'success');
+                updateGhStatus();
+            }).catch(function(err) {
+                if (err.status === 404) {
+                    notify.toast('连接成功（仓库内暂无 playlists.json）', 'success');
+                } else if (err.status === 401) {
+                    notify.toast('Token 无效或无权限', 'error');
+                } else {
+                    notify.toast('连接失败: ' + (err.status || '网络错误'), 'error');
+                }
+            });
+        };
+
+        $('#gh-force-pull').onclick = function() {
+            const token = (ghTokenInput && ghTokenInput.value.trim()) || storage.ghToken();
+            const repoUrl = (ghRepoUrlInput && ghRepoUrlInput.value.trim()) || storage.ghRepoUrl();
+            if (!token || !repoUrl) {
+                notify.toast('请先填写仓库 URL 和 Token', 'warning');
+                return;
+            }
+            const parsed = parseRepoUrl(repoUrl);
+            if (!parsed) {
+                notify.toast('无效的仓库 URL', 'error');
+                return;
+            }
+            // 临时设置 token 以便 forcePull 可用
+            githubSync.configure({
+                enabled: true,
+                token: token,
+                repoUrl: repoUrl,
+                syncInterval: storage.ghSyncInterval(),
+                lastSha: storage.ghLastSha(),
+                lastSyncTime: storage.ghLastSyncTime()
+            });
+            githubSync.forcePull().catch(function(err) {
+                notify.toast('拉取失败: ' + (err && err.status ? err.status : '网络错误'), 'error');
+            });
+        };
+
+        // 打开设置时刷新 GitHub 配置（直接更新 onclick 引用）
+        const _origSettingsOnClick = $('#btn-settings').onclick;
+        $('#btn-settings').onclick = function(e) {
+            _origSettingsOnClick.call(this, e);
+            initGhSettings();
+        };
+
         // ========== Auto Play ==========
         let lastAutoJumpTime = 0;
 
@@ -2187,6 +2836,10 @@
             openedByClick = false;
             savePanelState();
         }
+
+        // 初始化 GitHub 同步（异步，不阻塞 UI）
+        githubSync.init(lists, currentListId, currentIndex, playMode, autoJump, settings);
+        initGhSettings();
 
         let lastUrl = location.href;
         setInterval(() => {
