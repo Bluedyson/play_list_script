@@ -441,7 +441,6 @@
             });
             return {
                 version: 1,
-                updatedAt: new Date().toISOString(),
                 lists: strippedLists,
                 currentListId: currentListId,
                 currentIndex: currentIndex,
@@ -1396,6 +1395,7 @@
             flex: 1;
             overflow-y: auto;
             scroll-behavior: smooth;
+            padding-bottom: 48px;
         }
         .pl-setting-item {
             padding: 16px 0;
@@ -1555,6 +1555,31 @@
             font-size: 13px;
             color: #333;
         }
+
+        /* Settings Footer */
+        .pl-settings-footer {
+            padding: 12px 0 0;
+            border-top: 1px solid #e5e5e5;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-shrink: 0;
+            margin-top: auto;
+        }
+        .pl-settings-footer-ver {
+            font-size: 11px;
+            color: #bbb;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        .pl-settings-footer-gh {
+            font-size: 11px;
+            color: #bbb;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        }
+        .pl-settings-footer-gh b {
+            color: #999;
+            font-weight: 600;
+        }
     `;
 
     // ==================== SVG Icons ====================
@@ -1713,6 +1738,10 @@
                                 <div class="pl-toggle" id="gh-enabled-toggle"></div>
                             </div>
                         </div>
+                    </div>
+                    <div class="pl-settings-footer">
+                        <span class="pl-settings-footer-ver">play_lister v2.2</span>
+                        <span class="pl-settings-footer-gh">Powered by <b>GitHub</b></span>
                     </div>
                 </div>
             `);
