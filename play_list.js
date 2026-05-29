@@ -12,6 +12,7 @@
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setValue
 // @grant        GM_getValue
+// @connect      api.github.com
 // @run-at       document-end
 // ==/UserScript==
 
@@ -320,16 +321,57 @@
             });
         },
 
-        pushFile(owner, repo, token, data, sha) {
+        pushFile(owner, repo, token, data, sha, message) {
             const url = 'https://api.github.com/repos/' + owner + '/' + repo + '/contents/playlists.json';
             const body = {
-                message: 'sync: update playlists',
+                message: message || 'sync: update playlists',
                 content: btoa(unescape(encodeURIComponent(JSON.stringify(data, null, 2))))
             };
             if (sha) body.sha = sha;
             return githubApi.request('PUT', url, token, body).then(resp => ({
                 sha: resp.content.sha
             }));
+        },
+
+        // 创建仓库（不会自动初始化，用于后续 initEmptyRepo）
+        ensureRepo(owner, repo, token) {
+            return githubApi.request('GET', 'https://api.github.com/repos/' + owner + '/' + repo, token)
+                .then(function() { return true; })
+                .catch(function(err) {
+                    if (err.status === 404) {
+                        return githubApi.request('POST', 'https://api.github.com/user/repos', token, {
+                            name: repo,
+                            private: true,
+                            description: 'PlayList sync data'
+                        }).then(function() { return false; });
+                    }
+                    throw err;
+                });
+        },
+
+        // 空仓库（无任何 commit）初始化：通过 Git Database API 创建初始 commit
+        initEmptyRepo(owner, repo, token, syncData, message) {
+            var content = JSON.stringify(syncData, null, 2);
+            return githubApi.request('POST', 'https://api.github.com/repos/' + owner + '/' + repo + '/git/blobs', token, {
+                content: content,
+                encoding: 'utf-8'
+            }).then(function(blobRes) {
+                return githubApi.request('POST', 'https://api.github.com/repos/' + owner + '/' + repo + '/git/trees', token, {
+                    tree: [{ path: 'playlists.json', mode: '100644', type: 'blob', sha: blobRes.sha }]
+                }).then(function(treeRes) {
+                    return githubApi.request('POST', 'https://api.github.com/repos/' + owner + '/' + repo + '/git/commits', token, {
+                        message: message,
+                        tree: treeRes.sha
+                    }).then(function(commitRes) {
+                        return githubApi.request('POST', 'https://api.github.com/repos/' + owner + '/' + repo + '/git/refs', token, {
+                            ref: 'refs/heads/main',
+                            sha: commitRes.sha
+                        }).then(function() {
+                            return commitRes.sha;
+                        });
+                    });
+                });
+            });
         }
     };
 
@@ -448,11 +490,51 @@
             });
         },
 
+        // 强制推送（设置页按钮触发）：本地优先，自动处理空仓库初始化
+        forcePush: function(lists, currentListId, currentIndex, playMode, autoJump, settings) {
+            var self = this;
+            if (!self.isConfigured()) {
+                notify.toast('请先配置 GitHub 同步', 'warning');
+                return Promise.resolve();
+            }
+            var syncData = self.buildSyncData(lists, currentListId, currentIndex, playMode, autoJump, settings);
+            var names = lists.map(function(l) { return l.name; });
+            var msg = 'init: ' + (names.length > 5 ? names.slice(0, 5).join(', ') + ' 等' + names.length + '个列表' : names.join(', '));
+            return githubApi.ensureRepo(self.owner, self.repo, self.token).then(function() {
+                return githubApi.fetchFile(self.owner, self.repo, self.token).then(function(remote) {
+                    var remoteSha = remote ? remote.sha : null;
+                    return githubApi.pushFile(self.owner, self.repo, self.token, syncData, remoteSha, msg).then(function(result) {
+                        self.lastRemoteSha = result.sha;
+                        self.lastSyncTime = Date.now();
+                        self._lastFetchedData = syncData;
+                        storage.setGhLastSha(self.lastRemoteSha);
+                        storage.setGhLastSyncTime(self.lastSyncTime);
+                        notify.toast('强制推送成功', 'success');
+                    });
+                }).catch(function(err) {
+                    if (err.status === 409 && err.body && err.body.indexOf('Git Repository is empty') !== -1) {
+                        // 空仓库：先初始化再推送
+                        return githubApi.initEmptyRepo(self.owner, self.repo, self.token, syncData, msg).then(function() {
+                            self.lastSyncTime = Date.now();
+                            storage.setGhLastSyncTime(self.lastSyncTime);
+                            notify.toast('仓库已初始化并推送成功', 'success');
+                        });
+                    }
+                    throw err;
+                });
+            }).catch(function(err) {
+                notify.toast('强制推送失败: ' + (err && err.status ? err.status : '网络错误'), 'error');
+                console.error('[play_lister] forcePush 失败:', err);
+            });
+        },
+
         // 推送本地到远程
         pushLocal: function(lists, currentListId, currentIndex, playMode, autoJump, settings) {
             var self = this;
             if (!self.isConfigured()) return Promise.resolve();
             var syncData = self.buildSyncData(lists, currentListId, currentIndex, playMode, autoJump, settings);
+            var names = lists.map(function(l) { return l.name; });
+            var msg = 'update: ' + (names.length > 5 ? names.slice(0, 5).join(', ') + ' 等' + names.length + '个列表' : names.join(', '));
             // 先 GET 最新 sha
             return githubApi.fetchFile(self.owner, self.repo, self.token).then(function(remote) {
                 var remoteSha = remote ? remote.sha : null;
@@ -460,16 +542,35 @@
                 if (remote && JSON.stringify(remote.data) === JSON.stringify(syncData)) {
                     return; // 内容相同，跳过
                 }
-                return githubApi.pushFile(self.owner, self.repo, self.token, syncData, remoteSha).then(function(result) {
+                return githubApi.pushFile(self.owner, self.repo, self.token, syncData, remoteSha, msg).then(function(result) {
                     self.lastRemoteSha = result.sha;
                     self.lastSyncTime = Date.now();
                     self._lastFetchedData = syncData;
                     storage.setGhLastSha(self.lastRemoteSha);
                     storage.setGhLastSyncTime(self.lastSyncTime);
+                    notify.toast('已同步到 GitHub', 'success');
                 });
             }).catch(function(err) {
                 if (err.status === 409) {
-                    // 冲突：远程优先，拉取覆盖本地
+                    // 空仓库（无 commit）：用 Git Database API 创建初始 commit
+                    if (err.body && err.body.indexOf('Git Repository is empty') !== -1) {
+                        console.log('[play_lister] 空仓库，初始化 commit');
+                        return githubApi.initEmptyRepo(self.owner, self.repo, self.token, syncData, msg).then(function() {
+                            // 初始化后重新获取 sha 并推送
+                            return githubApi.fetchFile(self.owner, self.repo, self.token).then(function(remote) {
+                                var sha = remote ? remote.sha : null;
+                                return githubApi.pushFile(self.owner, self.repo, self.token, syncData, sha, msg).then(function(result) {
+                                    self.lastRemoteSha = result.sha;
+                                    self.lastSyncTime = Date.now();
+                                    self._lastFetchedData = syncData;
+                                    storage.setGhLastSha(self.lastRemoteSha);
+                                    storage.setGhLastSyncTime(self.lastSyncTime);
+                                    notify.toast('已同步到 GitHub', 'success');
+                                });
+                            });
+                        });
+                    }
+                    // SHA 冲突：远程优先，拉取覆盖本地
                     console.log('[play_lister] push 409 conflict, pulling remote');
                     return self.fetchRemote().then(function(data) {
                         if (data && self._onDataChanged) {
@@ -500,6 +601,7 @@
                         JSON.stringify(data) !== JSON.stringify(self._lastFetchedData)) {
                         self._lastFetchedData = data;
                         self._onDataChanged(data);
+                        notify.toast('已从 GitHub 同步最新数据', 'success');
                     }
                 });
             }, self.syncInterval * 1000);
@@ -1601,7 +1703,10 @@
                             </div>
                             <div class="pl-gh-row">
                                 <button class="pl-gh-btn" id="gh-test-connection">测试连接</button>
+                            </div>
+                            <div class="pl-gh-row">
                                 <button class="pl-gh-btn primary" id="gh-force-pull">强制拉取</button>
+                                <button class="pl-gh-btn primary" id="gh-force-push">强制推送</button>
                             </div>
                             <div class="pl-gh-toggle-row">
                                 <span class="pl-gh-toggle-label">启用 GitHub 同步</span>
@@ -1832,11 +1937,7 @@
             const normalizedPage = normalizeUrl(location.href);
             console.log('[play_lister] findCurrentVideoIndex: page=' + location.href + ' normalized=' + normalizedPage);
             return list.videos.findIndex(v => {
-                const normalizedVideo = normalizeUrl(v.url);
                 const match = isVideoMatch(location.href, v.url);
-                if (!match) {
-                    console.log('[play_lister]   不匹配: stored=' + v.url + ' normalized=' + normalizedVideo);
-                }
                 return match;
             });
         }
@@ -2705,6 +2806,31 @@
             });
             githubSync.forcePull().catch(function(err) {
                 notify.toast('拉取失败: ' + (err && err.status ? err.status : '网络错误'), 'error');
+            });
+        };
+
+        $('#gh-force-push').onclick = function() {
+            var token = (ghTokenInput && ghTokenInput.value.trim()) || storage.ghToken();
+            var repoUrl = (ghRepoUrlInput && ghRepoUrlInput.value.trim()) || storage.ghRepoUrl();
+            if (!token || !repoUrl) {
+                notify.toast('请先填写仓库 URL 和 Token', 'warning');
+                return;
+            }
+            var parsed = parseRepoUrl(repoUrl);
+            if (!parsed) {
+                notify.toast('无效的仓库 URL', 'error');
+                return;
+            }
+            githubSync.configure({
+                enabled: true,
+                token: token,
+                repoUrl: repoUrl,
+                syncInterval: storage.ghSyncInterval(),
+                lastSha: storage.ghLastSha(),
+                lastSyncTime: storage.ghLastSyncTime()
+            });
+            githubSync.forcePush(lists, currentListId, currentIndex, playMode, autoJump, settings).then(function() {
+                updateGhStatus();
             });
         };
 
