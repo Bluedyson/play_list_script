@@ -1442,18 +1442,18 @@
         }
 
         /* Scrollbar */
-        .pl-content::-webkit-scrollbar,
-        .pl-settings-content::-webkit-scrollbar {
+        .pl-content::-webkit-scrollbar {
             width: 5px;
         }
-        .pl-content::-webkit-scrollbar-thumb,
-        .pl-settings-content::-webkit-scrollbar-thumb {
+        .pl-content::-webkit-scrollbar-thumb {
             background: #d0d0d0;
             border-radius: 3px;
         }
-        .pl-content::-webkit-scrollbar-thumb:hover,
-        .pl-settings-content::-webkit-scrollbar-thumb:hover {
+        .pl-content::-webkit-scrollbar-thumb:hover {
             background: #b0b0b0;
+        }
+        .pl-settings-content::-webkit-scrollbar {
+            width: 0;
         }
 
         /* GitHub Sync */
