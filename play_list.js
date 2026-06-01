@@ -79,6 +79,8 @@
         setGhLastSha: (v) => storage.set('ghLastSha', v),
         ghLastSyncTime: () => storage.get('ghLastSyncTime', 0),
         setGhLastSyncTime: (v) => storage.set('ghLastSyncTime', v),
+        ghDeviceName: () => storage.get('ghDeviceName', ''),
+        setGhDeviceName: (v) => storage.set('ghDeviceName', v),
     };
 
     const MODES = {
@@ -450,6 +452,37 @@
             };
         },
 
+        // 生成 commit message：只包含变更的列表名 + 设备名
+        _buildCommitMsg: function(syncDataLists, remoteLists, prefix) {
+            var changed = [];
+            if (!remoteLists || !remoteLists.length) {
+                changed = syncDataLists.map(function(l) { return l.name; });
+            } else {
+                var remoteById = {};
+                remoteLists.forEach(function(r) { remoteById[r.id] = r; });
+                syncDataLists.forEach(function(l) {
+                    var r = remoteById[l.id];
+                    // 比较关键字段，避免全对象序列化的边缘情况
+                    var localKey = JSON.stringify({ n: l.name, v: l.videos });
+                    var remoteKey = JSON.stringify({ n: r ? r.name : null, v: r ? r.videos : null });
+                    if (localKey !== remoteKey) {
+                        changed.push(l.name);
+                    }
+                });
+                if (changed.length === 0) {
+                    // metadata-only 变更：用通用描述
+                    var deviceName = storage.ghDeviceName();
+                    var msg = prefix + ' settings';
+                    if (deviceName) msg += ' [' + deviceName + ']';
+                    return msg;
+                }
+            }
+            var deviceName = storage.ghDeviceName();
+            var msg = prefix + ' ' + (changed.length > 5 ? changed.slice(0, 5).join(', ') + ' 等' + changed.length + '个列表' : changed.join(', '));
+            if (deviceName) msg += ' [' + deviceName + ']';
+            return msg;
+        },
+
         // 供外部设置数据变更回调
         onDataChanged(fn) { this._onDataChanged = fn; },
 
@@ -497,11 +530,11 @@
                 return Promise.resolve();
             }
             var syncData = self.buildSyncData(lists, currentListId, currentIndex, playMode, autoJump, settings);
-            var names = lists.map(function(l) { return l.name; });
-            var msg = 'init: ' + (names.length > 5 ? names.slice(0, 5).join(', ') + ' 等' + names.length + '个列表' : names.join(', '));
+            var msg = '';
             return githubApi.ensureRepo(self.owner, self.repo, self.token).then(function() {
                 return githubApi.fetchFile(self.owner, self.repo, self.token).then(function(remote) {
                     var remoteSha = remote ? remote.sha : null;
+                    msg = self._buildCommitMsg(syncData.lists, remote ? remote.data.lists : null, 'push');
                     return githubApi.pushFile(self.owner, self.repo, self.token, syncData, remoteSha, msg).then(function(result) {
                         self.lastRemoteSha = result.sha;
                         self.lastSyncTime = Date.now();
@@ -513,6 +546,7 @@
                 }).catch(function(err) {
                     if (err.status === 409 && err.body && err.body.indexOf('Git Repository is empty') !== -1) {
                         // 空仓库：先初始化再推送
+                        if (!msg) msg = self._buildCommitMsg(syncData.lists, null, 'init');
                         return githubApi.initEmptyRepo(self.owner, self.repo, self.token, syncData, msg).then(function() {
                             self.lastSyncTime = Date.now();
                             storage.setGhLastSyncTime(self.lastSyncTime);
@@ -532,8 +566,7 @@
             var self = this;
             if (!self.isConfigured()) return Promise.resolve();
             var syncData = self.buildSyncData(lists, currentListId, currentIndex, playMode, autoJump, settings);
-            var names = lists.map(function(l) { return l.name; });
-            var msg = 'update: ' + (names.length > 5 ? names.slice(0, 5).join(', ') + ' 等' + names.length + '个列表' : names.join(', '));
+            var msg = '';
             // 先 GET 最新 sha
             return githubApi.fetchFile(self.owner, self.repo, self.token).then(function(remote) {
                 var remoteSha = remote ? remote.sha : null;
@@ -541,6 +574,7 @@
                 if (remote && JSON.stringify(remote.data) === JSON.stringify(syncData)) {
                     return; // 内容相同，跳过
                 }
+                msg = self._buildCommitMsg(syncData.lists, remote ? remote.data.lists : null, 'update');
                 return githubApi.pushFile(self.owner, self.repo, self.token, syncData, remoteSha, msg).then(function(result) {
                     self.lastRemoteSha = result.sha;
                     self.lastSyncTime = Date.now();
@@ -553,6 +587,7 @@
                 if (err.status === 409) {
                     // 空仓库（无 commit）：用 Git Database API 创建初始 commit
                     if (err.body && err.body.indexOf('Git Repository is empty') !== -1) {
+                        if (!msg) msg = self._buildCommitMsg(syncData.lists, null, 'update');
                         console.log('[play_lister] 空仓库，初始化 commit');
                         return githubApi.initEmptyRepo(self.owner, self.repo, self.token, syncData, msg).then(function() {
                             // 初始化后重新获取 sha 并推送
@@ -1717,6 +1752,7 @@
                             <div class="pl-gh-section-title">GitHub 同步</div>
                             <input type="text" class="pl-gh-input" id="gh-repo-url" placeholder="仓库 URL, 如 https://github.com/user/repo.git">
                             <input type="password" class="pl-gh-input" id="gh-token" placeholder="GitHub Personal Access Token">
+                            <input type="text" class="pl-gh-input" id="gh-device-name" placeholder="设备名称（可选，用于 commit 标识）" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
                             <div class="pl-gh-slider-row">
                                 <span style="font-size:12px;color:#666;">同步间隔</span>
                                 <input type="range" id="gh-sync-interval" min="30" max="600" step="10">
@@ -2629,12 +2665,14 @@
         function initGhSettings() {
             const repoUrlInput = $('#gh-repo-url');
             const tokenInput = $('#gh-token');
+            const deviceNameInput = $('#gh-device-name');
             const intervalSlider = $('#gh-sync-interval');
             const intervalValue = $('#gh-interval-value');
             const enabledToggle = $('#gh-enabled-toggle');
 
             if (repoUrlInput) repoUrlInput.value = storage.ghRepoUrl();
             if (tokenInput) tokenInput.value = storage.ghToken();
+            if (deviceNameInput) deviceNameInput.value = storage.ghDeviceName();
             if (intervalSlider) {
                 intervalSlider.value = storage.ghSyncInterval();
                 if (intervalValue) intervalValue.textContent = storage.ghSyncInterval() + 's';
@@ -2732,6 +2770,13 @@
                     lastSha: storage.ghLastSha(),
                     lastSyncTime: storage.ghLastSyncTime()
                 });
+            };
+        }
+
+        const ghDeviceNameInput = $('#gh-device-name');
+        if (ghDeviceNameInput) {
+            ghDeviceNameInput.onchange = function() {
+                storage.setGhDeviceName(this.value.trim());
             };
         }
 
