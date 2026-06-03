@@ -2971,27 +2971,41 @@
             onVideoEnded();
         }, true);
 
-        function tryAutoPlay() {
-            const player = getVideoPlayer();
+        function tryAutoPlay(attempt) {
+            attempt = attempt || 0;
+            var player = getVideoPlayer();
             if (player && player.type === 'html5') {
-                const playPromise = player.player.play();
-                if (playPromise) playPromise.catch(() => {});
+                var playPromise = player.player.play();
+                if (playPromise) playPromise.catch(function() {});
                 return;
             }
             if (player && player.type === 'youtube') {
                 player.player.playVideo();
                 return;
             }
-            // fallback
-            const video = $('video');
+            // Bilibili fallback：点击播放按钮
+            if (location.hostname.includes('bilibili.com')) {
+                var playBtn = document.querySelector('.bpx-player-ctrl-play, .squirtle-video-playback, .bilibili-player-video-btn-start');
+                if (playBtn) {
+                    playBtn.click();
+                    return;
+                }
+            }
+            // generic fallback
+            var video = $('video');
             if (video) {
-                const playPromise = video.play();
-                if (playPromise) playPromise.catch(() => {});
+                var playPromise = video.play();
+                if (playPromise) playPromise.catch(function() {});
                 return;
             }
             if (location.hostname.includes('youtube.com')) {
-                const ytPlayer = document.querySelector('#movie_player');
+                var ytPlayer = document.querySelector('#movie_player');
                 if (ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo();
+                return;
+            }
+            // 播放器未就绪，重试（最多 8 次，间隔 1s）
+            if (attempt < 8) {
+                setTimeout(function() { tryAutoPlay(attempt + 1); }, 1000);
             }
         }
 
