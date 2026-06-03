@@ -443,12 +443,7 @@
             });
             return {
                 version: 1,
-                lists: strippedLists,
-                currentListId: currentListId,
-                currentIndex: currentIndex,
-                playMode: playMode,
-                autoJump: autoJump,
-                settings: settings
+                lists: strippedLists
             };
         },
 
@@ -1775,6 +1770,12 @@
                             </div>
                         </div>
                     </div>
+                    <div class="pl-setting-item" style="border-bottom:none; padding-bottom:0;">
+                        <div class="pl-setting-label" style="font-size:12px; color:#999;">调试</div>
+                        <div class="pl-setting-control" style="margin-top:6px;">
+                            <button class="pl-gh-btn" id="btn-clear-thumbs" style="width:100%; font-size:11px;">清除所有视频封面缓存</button>
+                        </div>
+                    </div>
                     <div class="pl-settings-footer">
                         <span class="pl-settings-footer-ver">play_lister v2.2</span>
                         <span class="pl-settings-footer-gh">Powered by <b>GitHub</b></span>
@@ -2700,15 +2701,6 @@
             githubSync._suppressPush = true;
             try {
                 lists = data.lists;
-                currentListId = data.currentListId || lists[0]?.id || 'default';
-                currentIndex = data.currentIndex || 0;
-                playMode = data.playMode || 'sequence';
-                if (typeof data.autoJump === 'boolean') autoJump = data.autoJump;
-                if (data.settings) {
-                    settings.autoExpand = data.settings.autoExpand !== undefined ? data.settings.autoExpand : settings.autoExpand;
-                    settings.autoCollapseDelay = data.settings.autoCollapseDelay || settings.autoCollapseDelay;
-                    settings.themeColor = data.settings.themeColor || settings.themeColor;
-                }
                 // 确保至少有一个列表
                 if (lists.length === 0) {
                     lists = [{ id: 'default', name: '默认列表', videos: [] }];
@@ -2906,6 +2898,25 @@
             githubSync.forcePush(lists, currentListId, currentIndex, playMode, autoJump, settings).then(function() {
                 updateGhStatus();
             });
+        };
+
+        $('#btn-clear-thumbs').onclick = function() {
+            var count = 0;
+            lists.forEach(function(l) {
+                l.videos.forEach(function(v) {
+                    if (v.thumbData) {
+                        delete v.thumbData;
+                        count++;
+                    }
+                });
+            });
+            if (count > 0) {
+                save();
+                renderVideos();
+                notify.toast('已清除 ' + count + ' 个视频封面缓存', 'success');
+            } else {
+                notify.toast('没有可清除的视频封面缓存', 'warning');
+            }
         };
 
         // 打开设置时刷新 GitHub 配置（直接更新 onclick 引用）
